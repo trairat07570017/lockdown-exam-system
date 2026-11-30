@@ -279,10 +279,17 @@
       <div class="text-left border-t border-slate-200 pt-4">
         <label class="block text-xs font-bold text-slate-700 mb-2">ให้ครูผู้คุมสอบใส่รหัสปลดล็อก (Master PIN):</label>
         <div class="flex gap-2">
-          <input type="password" id="master-pin-input" placeholder="รหัสทดสอบ: 9999" class="flex-1 px-4 py-2 rounded-lg border border-slate-300 text-center font-mono tracking-widest text-base">
+          <input type="password" id="master-pin-input" placeholder="กรอก Master PIN (ตั้งค่าในชีต)" class="flex-1 px-4 py-2 rounded-lg border border-slate-300 text-center font-mono tracking-widest text-base">
           <button id="btn-unlock-pin" class="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-sm">ปลดล็อก</button>
         </div>
         <p id="pin-error-msg" class="hidden text-xs text-rose-500 mt-2">❌ รหัส Master PIN ไม่ถูกต้อง</p>
+
+        <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+          <span class="text-slate-400">หรือต้องการออกจากระบบ:</span>
+          <button id="btn-lockout-logout" type="button" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg transition">
+            🚪 ออกจากระบบ
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -360,6 +367,7 @@
     let engine = null;
     let timerInterval = null;
     let guardInterval = null;
+    let sessionCheckInterval = null;
     let canvas, ctx;
     let isDrawing = false;
     let currentTool = 'pen';
@@ -368,6 +376,21 @@
     let renderedPngCache = {};
     let isSubmitting = false;
     let securityAttached = false;
+
+    // Logout Handlers (Accessible globally across agreement, exam, and lockout screens)
+    async function handleUserLogout() {
+      if (!confirm('ต้องการออกจากระบบใช่หรือไม่? คำตอบที่ทำไว้จะถูกบันทึก และคุณสามารถเข้าสู่ระบบใหม่ได้')) return;
+      if (engine) {
+        try { await engine.logout(); } catch {}
+      }
+      localStorage.clear();
+      sessionStorage.clear();
+      location.href = location.pathname;
+    }
+
+    document.getElementById('btn-agreement-logout')?.addEventListener('click', handleUserLogout);
+    document.getElementById('btn-header-logout')?.addEventListener('click', handleUserLogout);
+    document.getElementById('btn-lockout-logout')?.addEventListener('click', handleUserLogout);
 
     async function initEngine(examId) {
       currentExamSet = EXAM_SETS[examId] || EXAM_SETS.quiz_m4_1;
@@ -465,22 +488,7 @@
       }
     });
 
-    // Logout Handlers
-    async function handleUserLogout() {
-      if (!confirm('ต้องการออกจากระบบใช่หรือไม่? คำตอบที่ทำไว้จะถูกบันทึก และคุณสามารถเข้าสู่ระบบใหม่ได้')) return;
-      if (engine) {
-        try { await engine.logout(); } catch {}
-      }
-      localStorage.clear();
-      sessionStorage.clear();
-      location.href = location.pathname;
-    }
-
-    document.getElementById('btn-agreement-logout').addEventListener('click', handleUserLogout);
-    document.getElementById('btn-header-logout').addEventListener('click', handleUserLogout);
-
     // Remote Force Logout Heartbeat Checker
-    let sessionCheckInterval = null;
     function startSessionHeartbeat() {
       clearInterval(sessionCheckInterval);
       sessionCheckInterval = setInterval(async () => {
