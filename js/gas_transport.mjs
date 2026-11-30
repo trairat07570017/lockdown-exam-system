@@ -175,9 +175,16 @@ export function createGasTransport({
       };
     },
 
-    async getSubmissions(examId = null) {
+    async verifyTeacherPin(pin) {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'getSubmissions', examId });
+        return await postToGas({ action: 'verifyTeacherPin', pin });
+      }
+      return { ok: true, message: 'Demo mode verified' };
+    },
+
+    async getSubmissions(examId = null, teacherPin = '') {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'getSubmissions', examId, teacherPin });
       }
       const all = loadDemoSubmissions();
       return {
@@ -187,7 +194,7 @@ export function createGasTransport({
       };
     },
 
-    async saveGrade({ submissionId, rubricScores, teacherComment, annotatedImages, examId }) {
+    async saveGrade({ submissionId, rubricScores, teacherComment, annotatedImages, examId, teacherPin = '' }) {
       if (gasUrl && fetcher) {
         return await postToGas({
           action: 'saveGrade',
@@ -195,7 +202,8 @@ export function createGasTransport({
           examId,
           rubricScores,
           teacherComment,
-          annotatedImages
+          annotatedImages,
+          teacherPin
         });
       }
 

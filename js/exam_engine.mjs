@@ -64,6 +64,9 @@ export function createExamEngine({
       const parsed = JSON.parse(raw);
       if (parsed && parsed.examId === examId && parsed.phase !== 'LOGIN') {
         state = { ...createInitialState(examId, durationSeconds), ...parsed };
+        if (parsed.masterPinHash) {
+          masterPinHash = parsed.masterPinHash;
+        }
         return true;
       }
     } catch {
@@ -90,6 +93,10 @@ export function createExamEngine({
       return res;
     }
 
+    if (res.masterPinHash) {
+      masterPinHash = res.masterPinHash;
+    }
+
     // Check if there is an existing saved local session for this student
     const existingRaw = storage.getItem(storageKey(cleanId));
     if (existingRaw) {
@@ -100,7 +107,8 @@ export function createExamEngine({
             ...createInitialState(examId, durationSeconds),
             ...prev,
             sessionToken: res.sessionToken,
-            student: res.student
+            student: res.student,
+            masterPinHash: res.masterPinHash || prev.masterPinHash || null
           };
           if (state.phase === 'LOGIN') state.phase = 'AGREEMENT';
           persist();
@@ -114,6 +122,7 @@ export function createExamEngine({
     state = createInitialState(examId, durationSeconds);
     state.sessionToken = res.sessionToken;
     state.student = res.student;
+    if (res.masterPinHash) state.masterPinHash = res.masterPinHash;
     state.phase = 'AGREEMENT';
     persist();
     return { ok: true, restored: false, state: getState() };
