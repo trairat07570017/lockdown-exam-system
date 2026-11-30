@@ -216,3 +216,30 @@ test('handles offline network failure gracefully on submission and recovers on r
   assert.equal(transport.getSubmissionsLog().length, 1);
   assert.equal(transport.getSubmissionsLog()[0].answers[0].choiceId, 'ข');
 });
+
+test('fail-closed: reject unlock with empty or default 9999 PIN when no masterPin/masterPinHash is configured', async () => {
+  const storage = createFakeStorage();
+  const transport = createFakeTransport();
+
+  const engine = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    storage,
+    transport
+  });
+
+  await engine.login({ studentId: '40128', password: 'pass', examPin: '1234', studentName: 'ทดสอบ', classroom: 'ม.4/1' });
+  engine.startExam();
+  engine.handleViolation('สลับแท็บ');
+  assert.equal(engine.getState().phase, 'LOCKED');
+
+  // Previously hardcoded default '9999' must NOT unlock when not configured
+  const attempt9999 = await engine.unlockWithPin('9999');
+  assert.equal(attempt9999.ok, false);
+  assert.equal(engine.getState().phase, 'LOCKED');
+
+  // Student logout is also forbidden
+  const attemptLogout = await engine.logout();
+  assert.equal(attemptLogout.ok, false);
+  assert.equal(attemptLogout.code, 'STUDENT_LOGOUT_FORBIDDEN');
+});

@@ -94,54 +94,66 @@ test('live GAS mode sends POST JSON with text/plain header to avoid CORS preflig
   assert.equal(verifyCall.pin, '9999');
 });
 
-test('session management: studentLogout, checkSession, forceLogoutStudent, and getRosterStatus', async () => {
+test('teacher-exclusive session control: studentLogout forbidden, forceLogoutAll preserves SUBMITTED, resetAllSessions clears all with classroom filter', async () => {
   const storage = createFakeStorage();
   const transport = createGasTransport({ examSets: EXAM_SETS, storage });
 
-  // Student logs in
-  const loginRes = await transport.login({
+  // Two students log in: 40125 (ม.4/1) and 40126 (ม.4/2)
+  const login1 = await transport.login({
     examId: 'quiz_m4_1',
     studentId: '40125',
     examPin: '1234',
     studentName: 'สมชาย รักเรียน',
     classroom: 'ม.4/1'
   });
-  assert.equal(loginRes.ok, true);
+  const login2 = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40126',
+    examPin: '1234',
+    studentName: 'มานี มีนา',
+    classroom: 'ม.4/2'
+  });
+  assert.equal(login1.ok, true);
+  assert.equal(login2.ok, true);
 
-  // Check session is valid
-  const check1 = await transport.checkSession({ studentId: '40125', sessionToken: loginRes.sessionToken });
+  // Student CANNOT self-logout
+  const forbiddenLogout = await transport.studentLogout({ studentId: '40125', sessionToken: login1.sessionToken });
+  assert.equal(forbiddenLogout.ok, false);
+  assert.equal(forbiddenLogout.code, 'STUDENT_LOGOUT_FORBIDDEN');
+
+  // Session remains active after forbidden student logout attempt
+  const check1 = await transport.checkSession({ studentId: '40125', sessionToken: login1.sessionToken });
   assert.equal(check1.ok, true);
   assert.equal(check1.active, true);
 
-  // Roster status shows student is online
-  const roster1 = await transport.getRosterStatus('9999');
-  assert.equal(roster1.ok, true);
-  const student = roster1.students.find((s) => s.studentId === '40125');
-  assert.equal(student.isOnline, true);
-
-  // Teacher forces logout
-  const forceRes = await transport.forceLogoutStudent({ studentId: '40125', teacherPin: '9999' });
-  assert.equal(forceRes.ok, true);
-
-  // Next checkSession detects force logout
-  const check2 = await transport.checkSession({ studentId: '40125', sessionToken: loginRes.sessionToken });
-  assert.equal(check2.ok, false);
-  assert.equal(check2.code, 'FORCE_LOGOUT');
-
-  // Student logs in again
-  const loginRes2 = await transport.login({
+  // Student 40126 submits exam -> status becomes SUBMITTED
+  const sub2 = await transport.submitExam({
     examId: 'quiz_m4_1',
-    studentId: '40125',
-    examPin: '1234'
+    sessionToken: login2.sessionToken,
+    student: login2.student,
+    answers: {}
   });
-  assert.equal(loginRes2.ok, true);
+  assert.equal(sub2.ok, true);
 
-  // Student logs out voluntarily
-  const logoutRes = await transport.studentLogout({ studentId: '40125', sessionToken: loginRes2.sessionToken });
-  assert.equal(logoutRes.ok, true);
+  // Teacher forces logout ALL across sheet -> kicks active 40125, preserves SUBMITTED 40126
+  const forceAll = await transport.forceLogoutAll({ teacherPin: 'T1234', classroomFilter: 'ALL' });
+  assert.equal(forceAll.ok, true);
+  assert.equal(forceAll.affectedCount, 1);
 
-  // Next checkSession fails
-  const check3 = await transport.checkSession({ studentId: '40125', sessionToken: loginRes2.sessionToken });
-  assert.equal(check3.ok, false);
-  assert.equal(check3.code, 'FORCE_LOGOUT');
+  const checkAfterForceAll = await transport.checkSession({ studentId: '40125', sessionToken: login1.sessionToken });
+  assert.equal(checkAfterForceAll.ok, false);
+  assert.equal(checkAfterForceAll.code, 'FORCE_LOGOUT');
+
+  // Roster confirms 40126 is still SUBMITTED while 40125 is logged out
+  const roster = await transport.getRosterStatus('T1234');
+  assert.equal(roster.students.find((s) => s.studentId === '40126').status, 'ส่งข้อสอบแล้ว');
+  assert.equal(roster.students.find((s) => s.studentId === '40125').isOnline, false);
+
+  // Teacher resets all sessions specifically for ม.4/2 -> clears SUBMITTED 40126
+  const resetRoom = await transport.resetAllSessions({ teacherPin: 'T1234', classroomFilter: 'ม.4/2' });
+  assert.equal(resetRoom.ok, true);
+  assert.equal(resetRoom.affectedCount, 1);
+
+  const rosterAfterReset = await transport.getRosterStatus('T1234');
+  assert.equal(rosterAfterReset.students.find((s) => s.studentId === '40126').status, 'ยังไม่เข้าสอบ');
 });

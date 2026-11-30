@@ -10,6 +10,7 @@
 const FOLDER_NAME = "ระบบสอบออนไลน์_ลายมือวิธีทำ";
 const SHEET_CONFIG = "ตั้งค่าข้อสอบ";
 const SHEET_ROSTER = "รายชื่อนักเรียน";
+const SHEET_TEACHERS = "รหัสครู";
 const SHEET_RESULTS = "ผลการสอบ";
 
 /**
@@ -18,17 +19,25 @@ const SHEET_RESULTS = "ผลการสอบ";
 function initialSetup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // 1. ตั้งค่าข้อสอบ
+  // 1. ตั้งค่าข้อสอบ (ไม่มีค่าเริ่มต้น 9999 — ครูต้องมากรอกรหัสปลดล็อกในคอลัมน์ D เอง)
   let cfgSheet = ss.getSheetByName(SHEET_CONFIG);
   if (!cfgSheet) {
     cfgSheet = ss.insertSheet(SHEET_CONFIG);
-    cfgSheet.appendRow(["รหัสชุดข้อสอบ (examId)", "รหัสเข้าสอบ (Exam PIN)", "เปิดรับคำตอบ (TRUE/FALSE)", "รหัสครู/ปลดล็อก (Master PIN)"]);
-    cfgSheet.appendRow(["quiz_m4_1", "1234", true, "9999"]);
-    cfgSheet.appendRow(["midterm_m4", "5678", true, ""]);
+    cfgSheet.appendRow(["รหัสชุดข้อสอบ (examId)", "รหัสเข้าสอบ (Exam PIN)", "เปิดรับคำตอบ (TRUE/FALSE)", "รหัสปลดล็อกหน้าจอ (Proctor PIN)"]);
+    cfgSheet.appendRow(["quiz_m4_1", "", true, ""]);
+    cfgSheet.appendRow(["midterm_m4", "", true, ""]);
     cfgSheet.getRange(1, 1, 1, 4).setFontWeight("bold").setBackground("#dbeafe");
   }
 
-  // 2. รายชื่อนักเรียน & Single Active Session
+  // 2. ชีตรหัสครู (แยกเฉพาะสำหรับการเข้าพอร์ทัลครูและคุมสอบ)
+  let teacherSheet = ss.getSheetByName(SHEET_TEACHERS);
+  if (!teacherSheet) {
+    teacherSheet = ss.insertSheet(SHEET_TEACHERS);
+    teacherSheet.appendRow(["รหัสเข้าหน้าครู (Teacher PIN)", "ชื่อครู / หมายเหตุ"]);
+    teacherSheet.getRange(1, 1, 1, 2).setFontWeight("bold").setBackground("#ede9fe");
+  }
+
+  // 3. รายชื่อนักเรียน & Single Active Session
   let rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) {
     rosterSheet = ss.insertSheet(SHEET_ROSTER);
@@ -90,6 +99,8 @@ function doPost(e) {
     if (action === "studentLogout") return handleStudentLogout(data);
     if (action === "checkSession") return handleCheckSession(data);
     if (action === "forceLogoutStudent") return handleForceLogoutStudent(data);
+    if (action === "forceLogoutAll") return handleBulkSessionOperation(data, "FORCE_LOGOUT_ACTIVE");
+    if (action === "resetAllSessions") return handleBulkSessionOperation(data, "RESET_ALL");
     if (action === "getRosterStatus") return handleGetRosterStatus(data);
     if (action === "submitExam") return handleSubmitExam(data);
     if (action === "verifyTeacherPin") return handleVerifyTeacherPin(data);
@@ -103,46 +114,84 @@ function doPost(e) {
   }
 }
 
-function getMasterPinFromSheet(cfgSheet) {
-  if (!cfgSheet) return "9999";
+/**
+ * ตรวจสอบรหัสเข้าหน้าครูจากชีต "รหัสครู" คอลัมน์ A เท่านั้น (Fail-Closed: ไม่มีค่า 9999 สำรอง)
+ */
+function verifyTeacherAccess(ss, inputPin) {
+  const teacherSheet = ss.getSheetByName(SHEET_TEACHERS);
+  if (!teacherSheet) {
+    return {
+      ok: false,
+      error: `ไม่พบชีต "${SHEET_TEACHERS}" ใน Google Sheets กรุณาสร้างชีต "${SHEET_TEACHERS}" และกรอกรหัสครูในคอลัมน์ A ก่อนใช้งาน`
+    };
+  }
+  const rows = teacherSheet.getDataRange().getValues();
+  const validPins = [];
+  for (let i = 1; i < rows.length; i++) {
+    const p = String(rows[i][0] || "").trim();
+    if (p) validPins.push(p);
+  }
+  if (validPins.length === 0) {
+    return {
+      ok: false,
+      error: `ยังไม่ได้ตั้งค่ารหัสผ่านในชีต "${SHEET_TEACHERS}" (คอลัมน์ A ว่างอยู่) กรุณาเพิ่มรหัสครูก่อนใช้งาน`
+    };
+  }
+  const candidate = String(inputPin || "").trim();
+  if (!candidate || validPins.indexOf(candidate) === -1) {
+    return { ok: false, error: "รหัสเข้าหน้าครูไม่ถูกต้อง" };
+  }
+  return { ok: true };
+}
+
+/**
+ * ดึงรหัสปลดล็อกหน้าจอสอบ (Proctor Unlock PIN) จากชีต "ตั้งค่าข้อสอบ" (ไม่มีค่าสำรอง 9999)
+ */
+function getProctorUnlockPinFromSheet(cfgSheet, examId) {
+  if (!cfgSheet) return "";
   const rows = cfgSheet.getDataRange().getValues();
-  // 1. ตรวจสอบแถวที่ระบุคำว่า MASTER_PIN / รหัสครู / รหัสปลดล็อก ในคอลัมน์ A
+  // 1. ตรวจสอบคอลัมน์ D ของชุดข้อสอบที่ตรงกับ examId ก่อน
+  if (examId) {
+    for (let i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || "").trim() === examId) {
+        const pin = String(rows[i][3] || "").trim();
+        if (pin) return pin;
+      }
+    }
+  }
+  // 2. ตรวจสอบแถวที่ระบุคำว่า MASTER_PIN / รหัสปลดล็อก ในคอลัมน์ A
   for (let i = 1; i < rows.length; i++) {
     const key = String(rows[i][0] || "").trim().toUpperCase();
-    if (key === "MASTER_PIN" || key === "MASTER PIN" || key === "รหัสครู" || key === "รหัสปลดล็อก") {
+    if (key === "MASTER_PIN" || key === "MASTER PIN" || key === "รหัสปลดล็อก" || key === "PROCTOR_PIN") {
       const pin = String(rows[i][1] || "").trim();
       if (pin) return pin;
     }
   }
-  // 2. ตรวจสอบคอลัมน์ D (index 3) ในแถวที่ 2 เป็นต้นไป
+  // 3. ตรวจสอบคอลัมน์ D จากแถวอื่นๆ ในตั้งค่าข้อสอบ
   for (let i = 1; i < rows.length; i++) {
     if (rows[i].length > 3) {
       const pin = String(rows[i][3] || "").trim();
       if (pin) return pin;
     }
   }
-  return "9999";
+  return "";
+}
+
+function extractRoomName(classroomRaw) {
+  return String(classroomRaw || "").trim().replace(/\s*เลขที่.*$/i, "").trim();
 }
 
 function handleVerifyTeacherPin(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
-  const expectedPin = getMasterPinFromSheet(cfgSheet);
-  const inputPin = String(data.pin || "").trim();
-  if (inputPin && inputPin === expectedPin) {
-    return jsonResponse({ ok: true, message: "PIN ถูกต้อง" });
-  }
-  return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
+  const auth = verifyTeacherAccess(ss, data.pin !== undefined ? data.pin : data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
+  return jsonResponse({ ok: true, message: "รหัสเข้าหน้าครูถูกต้อง" });
 }
 
 function handleResetStudentSession(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
-  const expectedPin = getMasterPinFromSheet(cfgSheet);
-  const teacherPin = String(data.teacherPin || "").trim();
-  if (!teacherPin || teacherPin !== expectedPin) {
-    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
-  }
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
 
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
@@ -159,24 +208,12 @@ function handleResetStudentSession(data) {
 }
 
 function handleStudentLogout(data) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
-  if (!rosterSheet) return jsonResponse({ ok: true });
-
-  const studentId = String(data.studentId || "").trim();
-  const sessionToken = String(data.sessionToken || "").trim();
-  const rRows = rosterSheet.getDataRange().getValues();
-  for (let i = 1; i < rRows.length; i++) {
-    if (String(rRows[i][0]).trim() === studentId) {
-      const activeToken = String(rRows[i][4] || "").trim();
-      // ล้าง token เฉพาะเมื่อเป็นเซสชันที่ตรงกัน เพื่อป้องกันการเขียนทับ
-      if (!sessionToken || activeToken === sessionToken) {
-        rosterSheet.getRange(i + 1, 5).setValue("");
-      }
-      break;
-    }
-  }
-  return jsonResponse({ ok: true, message: "ออกจากระบบเรียบร้อยแล้ว" });
+  // นโยบายควบคุมเซสชันโดยครูฝ่ายเดียว: ไม่อนุญาตให้นักเรียนสั่ง Logout เอง
+  return jsonResponse({
+    ok: false,
+    code: "STUDENT_LOGOUT_FORBIDDEN",
+    error: "ไม่อนุญาตให้นักเรียนออกจากระบบด้วยตนเอง กรุณาติดต่อครูผู้คุมสอบเพื่อสั่งล็อกเอาต์"
+  });
 }
 
 function handleCheckSession(data) {
@@ -205,12 +242,8 @@ function handleCheckSession(data) {
 
 function handleForceLogoutStudent(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
-  const expectedPin = getMasterPinFromSheet(cfgSheet);
-  const teacherPin = String(data.teacherPin || "").trim();
-  if (!teacherPin || teacherPin !== expectedPin) {
-    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
-  }
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
 
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
@@ -226,14 +259,65 @@ function handleForceLogoutStudent(data) {
   return jsonResponse({ ok: false, error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน" });
 }
 
+/**
+ * ดำเนินการกับ Token ในชีต "รายชื่อนักเรียน" แบบกลุ่ม (กรองตามห้องได้)
+ * @param {string} mode - 'FORCE_LOGOUT_ACTIVE' (เฉพาะ tok_...) หรือ 'RESET_ALL' (ล้างทุกค่า รวมถึง SUBMITTED)
+ */
+function handleBulkSessionOperation(data, mode) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
+
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
+
+  const roomFilter = String(data.classroomFilter || "").trim();
+  const rRows = rosterSheet.getDataRange().getValues();
+  if (rRows.length <= 1) {
+    return jsonResponse({ ok: true, affectedCount: 0, message: "ไม่มีรายชื่อนักเรียนในชีต" });
+  }
+
+  let affectedCount = 0;
+  for (let i = 1; i < rRows.length; i++) {
+    const sId = String(rRows[i][0] || "").trim();
+    if (!sId) continue;
+
+    if (roomFilter && roomFilter !== "ALL") {
+      if (extractRoomName(rRows[i][2]) !== roomFilter) continue;
+    }
+
+    const token = String(rRows[i][4] || "").trim();
+    if (!token) continue;
+
+    if (mode === "FORCE_LOGOUT_ACTIVE") {
+      if (token.indexOf("tok_") === 0) {
+        rRows[i][4] = "";
+        affectedCount++;
+      }
+    } else if (mode === "RESET_ALL") {
+      rRows[i][4] = "";
+      affectedCount++;
+    }
+  }
+
+  if (affectedCount > 0) {
+    const tokenColValues = rRows.slice(1).map(row => [row[4]]);
+    rosterSheet.getRange(2, 5, tokenColValues.length, 1).setValues(tokenColValues);
+  }
+
+  const scopeLabel = roomFilter && roomFilter !== "ALL" ? `ห้อง ${roomFilter}` : "ทั้งหมดทั้งชีต";
+  const actionLabel = mode === "FORCE_LOGOUT_ACTIVE" ? "สั่งล็อกเอาต์นักเรียนที่กำลังสอบ" : "ล้างเซสชันทั้งหมด";
+  return jsonResponse({
+    ok: true,
+    affectedCount: affectedCount,
+    message: `${actionLabel} (${scopeLabel}) เรียบร้อยแล้ว จำนวน ${affectedCount} คน`
+  });
+}
+
 function handleGetRosterStatus(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
-  const expectedPin = getMasterPinFromSheet(cfgSheet);
-  const teacherPin = String(data.teacherPin || "").trim();
-  if (!teacherPin || teacherPin !== expectedPin) {
-    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
-  }
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
 
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) return jsonResponse({ ok: true, students: [] });
@@ -243,6 +327,7 @@ function handleGetRosterStatus(data) {
   for (let i = 1; i < rRows.length; i++) {
     const sId = String(rRows[i][0] || "").trim();
     if (!sId) continue;
+    const rawClassroom = String(rRows[i][2] || "");
     const token = String(rRows[i][4] || "").trim();
     let status = "ยังไม่เข้าสอบ";
     let isOnline = false;
@@ -256,7 +341,8 @@ function handleGetRosterStatus(data) {
     list.push({
       studentId: sId,
       name: String(rRows[i][1] || ""),
-      classroom: String(rRows[i][2] || ""),
+      classroom: rawClassroom,
+      roomName: extractRoomName(rawClassroom),
       status: status,
       isOnline: isOnline
     });
@@ -292,6 +378,15 @@ function handleLogin(data) {
         return jsonResponse({ ok: false, error: "รหัสเข้าสอบ (Exam PIN) ไม่ถูกต้อง" });
       }
     }
+  }
+
+  // ตรวจสอบรหัสปลดล็อกหน้าจอสอบ (Proctor Unlock PIN) ก่อนสร้างเซสชัน (Fail-Closed: ไม่มี 9999)
+  const proctorPin = getProctorUnlockPinFromSheet(cfgSheet, examId);
+  if (!proctorPin) {
+    return jsonResponse({
+      ok: false,
+      error: `ยังไม่ได้ตั้งค่ารหัสปลดล็อกหน้าจอสอบ (Proctor PIN) ในชีต "${SHEET_CONFIG}" คอลัมน์ D กรุณาติดต่อครูผู้สอน`
+    });
   }
 
   const newToken = "tok_" + studentId + "_" + new Date().getTime();
@@ -341,9 +436,8 @@ function handleLogin(data) {
     }
   }
 
-  // อ่าน Master PIN จากชีตเพื่อแปลงเป็น SHA-256 Hash สำหรับปลดล็อกเครื่องสอบแบบออฟไลน์
-  const masterPin = getMasterPinFromSheet(cfgSheet);
-  const rawHash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, masterPin, Utilities.Charset.UTF_8);
+  // แปลง Proctor Unlock PIN จากชีตเป็น SHA-256 Hash สำหรับปลดล็อกเครื่องสอบแบบออฟไลน์
+  const rawHash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, proctorPin, Utilities.Charset.UTF_8);
   const masterPinHash = rawHash.map(b => (b < 0 ? b + 256 : b).toString(16).padStart(2, '0')).join('');
 
   return jsonResponse({
@@ -450,12 +544,8 @@ function handleSubmitExam(data) {
 
 function handleGetSubmissions(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
-  const expectedPin = getMasterPinFromSheet(cfgSheet);
-  const teacherPin = String(data.teacherPin || "").trim();
-  if (!teacherPin || teacherPin !== expectedPin) {
-    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
-  }
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
 
   const resSheet = ss.getSheetByName(SHEET_RESULTS);
   if (!resSheet) return jsonResponse({ ok: true, submissions: [] });
@@ -510,12 +600,8 @@ function handleGetSubmissions(data) {
 
 function handleSaveGrade(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
-  const expectedPin = getMasterPinFromSheet(cfgSheet);
-  const teacherPin = String(data.teacherPin || "").trim();
-  if (!teacherPin || teacherPin !== expectedPin) {
-    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
-  }
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
 
   const resSheet = ss.getSheetByName(SHEET_RESULTS);
   if (!resSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตผลการสอบ" });

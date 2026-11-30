@@ -9,7 +9,7 @@ const STORAGE_PREFIX = 'lockdown_exam_state_';
 export function createExamEngine({
   examId = 'default_exam',
   durationSeconds = 3000,
-  masterPin = '9999',
+  masterPin = null,
   masterPinHash = null,
   storage,
   transport,
@@ -152,18 +152,22 @@ export function createExamEngine({
 
   async function verifyPin(inputPin) {
     const clean = (inputPin || '').trim();
+    if (!clean) return false;
     if (masterPinHash) {
       const hash = await sha256Hex(clean);
       return hash === masterPinHash;
     }
-    return clean === masterPin;
+    if (masterPin) {
+      return clean === masterPin;
+    }
+    return false;
   }
 
   async function unlockWithPin(inputPin) {
     if (state.phase !== 'LOCKED') return { ok: true };
     const valid = await verifyPin(inputPin);
     if (!valid) {
-      return { ok: false, error: 'รหัส Master PIN ไม่ถูกต้อง' };
+      return { ok: false, error: 'รหัสปลดล็อกหน้าจอ (Proctor PIN) ไม่ถูกต้อง' };
     }
     state.phase = 'ACTIVE';
     persist();
@@ -237,18 +241,12 @@ export function createExamEngine({
   }
 
   async function logout() {
-    try {
-      if (state.student.id && state.sessionToken && transport.studentLogout) {
-        await transport.studentLogout({
-          studentId: state.student.id,
-          sessionToken: state.sessionToken
-        });
-      }
-    } catch (e) {
-      // Ignore network error during logout
-    }
-    clearSavedSession();
-    return { ok: true };
+    // ครูเป็นคนเดียวที่สามารถสั่งล็อกเอาต์ได้ ฝั่งนักเรียนไม่อนุญาตให้ออกจากระบบเอง
+    return {
+      ok: false,
+      code: 'STUDENT_LOGOUT_FORBIDDEN',
+      error: 'ไม่อนุญาตให้นักเรียนออกจากระบบด้วยตนเอง กรุณาติดต่อครูผู้คุมสอบ'
+    };
   }
 
   function clearSavedSession() {

@@ -165,6 +165,8 @@ export function createGasTransport({
       };
       list.unshift(record);
       saveDemoSubmissions(list);
+      tokens[payload.student.id] = 'SUBMITTED';
+      saveDemoTokens(tokens);
 
       return {
         ok: true,
@@ -186,10 +188,11 @@ export function createGasTransport({
       if (gasUrl && fetcher) {
         return await postToGas({ action: 'studentLogout', studentId, sessionToken });
       }
-      const tokens = loadDemoTokens();
-      delete tokens[studentId];
-      saveDemoTokens(tokens);
-      return { ok: true, message: 'ออกจากระบบเรียบร้อยแล้ว' };
+      return {
+        ok: false,
+        code: 'STUDENT_LOGOUT_FORBIDDEN',
+        error: 'ไม่อนุญาตให้นักเรียนออกจากระบบด้วยตนเอง กรุณาติดต่อครูผู้คุมสอบ'
+      };
     },
 
     async checkSession({ studentId, sessionToken }) {
@@ -213,16 +216,62 @@ export function createGasTransport({
       return { ok: true, message: `สั่งให้ออกจากระบบนักเรียนรหัส ${studentId} สำเร็จ` };
     },
 
+    async forceLogoutAll({ teacherPin = '', classroomFilter = 'ALL' } = {}) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'forceLogoutAll', teacherPin, classroomFilter });
+      }
+      const tokens = loadDemoTokens();
+      const demoRooms = { '40125': 'ม.4/1', '40126': 'ม.4/2' };
+      let affected = 0;
+      for (const id of Object.keys(tokens)) {
+        if (classroomFilter && classroomFilter !== 'ALL' && demoRooms[id] && demoRooms[id] !== classroomFilter) continue;
+        if (tokens[id] && tokens[id] !== 'SUBMITTED') {
+          delete tokens[id];
+          affected++;
+        }
+      }
+      saveDemoTokens(tokens);
+      return { ok: true, affectedCount: affected, message: `สั่งล็อกเอาต์นักเรียนที่กำลังสอบเรียบร้อยแล้ว (${affected} คน)` };
+    },
+
+    async resetAllSessions({ teacherPin = '', classroomFilter = 'ALL' } = {}) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'resetAllSessions', teacherPin, classroomFilter });
+      }
+      const tokens = loadDemoTokens();
+      const demoRooms = { '40125': 'ม.4/1', '40126': 'ม.4/2' };
+      let affected = 0;
+      for (const id of Object.keys(tokens)) {
+        if (classroomFilter && classroomFilter !== 'ALL' && demoRooms[id] && demoRooms[id] !== classroomFilter) continue;
+        delete tokens[id];
+        affected++;
+      }
+      saveDemoTokens(tokens);
+      return { ok: true, affectedCount: affected, message: `ล้างเซสชันทั้งหมดเรียบร้อยแล้ว (${affected} คน)` };
+    },
+
     async getRosterStatus(teacherPin = '') {
       if (gasUrl && fetcher) {
         return await postToGas({ action: 'getRosterStatus', teacherPin });
       }
       const tokens = loadDemoTokens();
+      const mapDemo = (id, name, classroom, roomName) => {
+        const tok = tokens[id];
+        let status = 'ยังไม่เข้าสอบ';
+        let isOnline = false;
+        if (tok === 'SUBMITTED') {
+          status = 'ส่งข้อสอบแล้ว';
+        } else if (tok) {
+          status = 'กำลังสอบอยู่';
+          isOnline = true;
+        }
+        return { studentId: id, name, classroom, roomName, status, isOnline };
+      };
       return {
         ok: true,
         students: [
-          { studentId: '40125', name: 'สมชาย รักเรียน', classroom: 'ม.4/1 เลขที่ 1', status: tokens['40125'] ? 'กำลังสอบอยู่' : 'ยังไม่เข้าสอบ', isOnline: Boolean(tokens['40125']) },
-          { studentId: '40126', name: 'มานี มีนา', classroom: 'ม.4/1 เลขที่ 2', status: tokens['40126'] ? 'กำลังสอบอยู่' : 'ยังไม่เข้าสอบ', isOnline: Boolean(tokens['40126']) }
+          mapDemo('40125', 'สมชาย รักเรียน', 'ม.4/1 เลขที่ 1', 'ม.4/1'),
+          mapDemo('40126', 'มานี มีนา', 'ม.4/2 เลขที่ 2', 'ม.4/2')
         ]
       };
     },

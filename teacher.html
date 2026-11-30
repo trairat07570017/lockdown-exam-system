@@ -27,8 +27,8 @@
       </div>
       <form id="teacher-pin-form" class="space-y-4">
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">กรอกรหัส Master PIN ของครู:</label>
-          <input type="password" id="teacher-pin-input" required placeholder="กรอก Master PIN ของครู (ตั้งค่าในชีต)" class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-center font-mono tracking-widest text-lg">
+          <label class="block text-xs font-bold text-slate-600 mb-1">กรอกรหัสเข้าหน้าครู (จากชีต "รหัสครู"):</label>
+          <input type="password" id="teacher-pin-input" required placeholder="กรอกรหัสเข้าหน้าครู (ตั้งค่าในชีต รหัสครู)" class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-center font-mono tracking-widest text-lg">
         </div>
         <div id="teacher-login-err" class="hidden text-xs text-rose-600 bg-rose-50 p-2 rounded">❌ รหัสไม่ถูกต้อง</div>
         <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shadow text-sm">
@@ -136,20 +136,38 @@
 
   <!-- Modal: Session Management & Remote Force Logout -->
   <div id="session-monitor-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full p-6 flex flex-col max-h-[85vh]">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-3xl w-full p-6 flex flex-col max-h-[88vh]">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
         <div>
           <h3 class="font-bold text-base text-slate-800 flex items-center gap-2">
             <span>👥</span> คุมเซสชันนักเรียน & สั่งล็อกเอาต์ทางไกล
           </h3>
-          <p class="text-xs text-slate-500 mt-0.5">ตรวจสอบสถานะการเข้าสอบ และสั่งบังคับล็อกเอาต์ (Force Logout) สำหรับนักเรียนที่ติดค้างในระบบ</p>
+          <p class="text-xs text-slate-500 mt-0.5">ครูเป็นเพียงผู้เดียวที่สามารถสั่งล็อกเอาต์หรือล้างเซสชันได้ (รองรับการสั่งแบบรายบุคคล เฉพาะห้อง หรือทั้งชีต)</p>
         </div>
         <button id="btn-close-session-modal" class="text-slate-400 hover:text-slate-600 text-lg font-bold p-1">✕</button>
       </div>
       
-      <div class="flex items-center justify-between mb-3 text-xs">
-        <span class="text-slate-600 font-medium">รายชื่อนักเรียนจาก Google Sheets:</span>
-        <button id="btn-refresh-roster-sessions" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded font-medium transition-colors">↻ รีเฟรชสถานะ</button>
+      <!-- Filter & Bulk Action Toolbar -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2 flex-wrap">
+          <label for="session-room-filter" class="font-semibold text-slate-700">เลือกห้องเรียน:</label>
+          <select id="session-room-filter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-700">
+            <option value="ALL">ทุกห้องเรียน</option>
+          </select>
+          <span id="session-stats-badge" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 font-medium">
+            กำลังโหลด...
+          </span>
+          <button id="btn-refresh-roster-sessions" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg font-medium transition-colors">↻ รีเฟรช</button>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <button id="btn-force-logout-all" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-semibold shadow-sm transition-colors">
+            🔴 สั่งล็อกเอาต์ทั้งหมด
+          </button>
+          <button id="btn-reset-all-sessions" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold shadow-sm transition-colors">
+            🧹 ล้างเซสชันทั้งหมด
+          </button>
+        </div>
       </div>
 
       <div class="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
@@ -169,8 +187,11 @@
         </table>
       </div>
 
-      <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-        <span>💡 เมื่อสั่งล็อกเอาต์ นักเรียนจะถูกเด้งออกจากหน้าสอบทันที (ภายใน 25 วินาที)</span>
+      <div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <div class="space-y-0.5">
+          <div>🔴 <b>สั่งล็อกเอาต์:</b> เตะเฉพาะคนที่ <span class="text-emerald-700 font-semibold">กำลังสอบอยู่</span> ออกภายใน 25 วินาที (ไม่แตะคนที่ส่งแล้ว)</div>
+          <div>🧹 <b>ล้างเซสชันทั้งหมด:</b> รีเซ็ต Token ทุกคนรวมถึงสถานะ <span class="text-blue-700 font-semibold">ส่งข้อสอบแล้ว</span> เพื่อเปิดสอบใหม่ (ไม่ลบคะแนนในชีตผลการสอบ)</div>
+        </div>
         <button id="btn-close-session-modal-footer" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-lg">ปิดหน้าต่าง</button>
       </div>
     </div>
@@ -187,6 +208,7 @@
 
     let currentTeacherPin = '';
     let submissions = [];
+    let rosterStudents = [];
     let selectedSub = null;
     // Holds active Red Pen canvas editors per question index
     let redPenEditors = {};
@@ -212,7 +234,7 @@
           document.getElementById('teacher-app').classList.add('flex');
           initTeacherApp();
         } else {
-          errBox.innerText = '❌ ' + (res.error || 'รหัส Master PIN ไม่ถูกต้อง');
+          errBox.innerText = '❌ ' + (res.error || 'รหัสเข้าหน้าครูไม่ถูกต้อง');
           errBox.classList.remove('hidden');
         }
       } catch (err) {
@@ -247,6 +269,56 @@
       document.getElementById('btn-close-session-modal').onclick = () => sessionModal.classList.add('hidden');
       document.getElementById('btn-close-session-modal-footer').onclick = () => sessionModal.classList.add('hidden');
       document.getElementById('btn-refresh-roster-sessions').onclick = loadRosterSessions;
+      document.getElementById('session-room-filter').onchange = renderRosterSessions;
+
+      document.getElementById('btn-force-logout-all').onclick = async () => {
+        const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
+        const scopeText = roomFilter === 'ALL' ? 'ทุกห้องเรียน (ทั้งชีต)' : `เฉพาะห้อง ${roomFilter}`;
+        const activeCount = getFilteredRoster(roomFilter).filter(s => s.isOnline || s.status === 'กำลังสอบอยู่').length;
+        if (activeCount === 0) {
+          alert(`ไม่มีนักเรียนที่กำลังสอบอยู่ใน ${scopeText} ครับ`);
+          return;
+        }
+        if (!confirm(`ยืนยันสั่งล็อกเอาต์นักเรียนที่กำลังสอบอยู่ทั้งหมด (${scopeText}) จำนวน ${activeCount} คน ใช่หรือไม่?\n\n(สถานะผู้ที่ส่งข้อสอบเสร็จแล้วจะยังคงเดิม)`)) return;
+
+        const btn = document.getElementById('btn-force-logout-all');
+        btn.disabled = true;
+        btn.innerText = 'กำลังสั่งล็อกเอาต์...';
+        try {
+          const r = await transport.forceLogoutAll({ teacherPin: currentTeacherPin, classroomFilter: roomFilter });
+          alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+        } catch (err) {
+          alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+        } finally {
+          btn.disabled = false;
+          btn.innerText = '🔴 สั่งล็อกเอาต์ทั้งหมด';
+        }
+        await loadRosterSessions();
+      };
+
+      document.getElementById('btn-reset-all-sessions').onclick = async () => {
+        const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
+        const scopeText = roomFilter === 'ALL' ? 'ทุกห้องเรียน (ทั้งชีต)' : `เฉพาะห้อง ${roomFilter}`;
+        const totalTargets = getFilteredRoster(roomFilter).length;
+        if (totalTargets === 0) return;
+
+        if (!confirm(`⚠️ คำเตือนขั้นที่ 1: คุณต้องการ "ล้างเซสชันทั้งหมด" ของ ${scopeText} (${totalTargets} คน) ใช่หรือไม่?\n\nการล้างเซสชันจะรีเซ็ต Token ของทุกคนรวมถึงสถานะ "ส่งข้อสอบแล้ว (SUBMITTED)" ให้สามารถเข้าสอบใหม่ได้ (คะแนนเดิมในชีตผลการสอบจะไม่ถูกลบ)`)) return;
+        if (!confirm(`⚠️ ยืนยันครั้งสุดท้าย: ดำเนินการล้างเซสชัน ${scopeText} ทันทีใช่หรือไม่?`)) return;
+
+        const btn = document.getElementById('btn-reset-all-sessions');
+        btn.disabled = true;
+        btn.innerText = 'กำลังล้างเซสชัน...';
+        try {
+          const r = await transport.resetAllSessions({ teacherPin: currentTeacherPin, classroomFilter: roomFilter });
+          alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+        } catch (err) {
+          alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+        } finally {
+          btn.disabled = false;
+          btn.innerText = '🧹 ล้างเซสชันทั้งหมด';
+        }
+        await loadRosterSessions();
+      };
 
       document.getElementById('btn-reset-session-tool').onclick = async () => {
         const stdId = prompt('กรอกรหัสประจำตัวนักเรียนที่ต้องการปลดล็อก Session (เพื่อให้เข้าสอบจากเครื่องใหม่ได้):');
@@ -262,6 +334,15 @@
       await loadSubmissions();
     }
 
+    function extractRoomName(rawClassroom) {
+      return String(rawClassroom || '').trim().replace(/\s*เลขที่.*$/i, '').trim();
+    }
+
+    function getFilteredRoster(roomFilter) {
+      if (!roomFilter || roomFilter === 'ALL') return rosterStudents;
+      return rosterStudents.filter((s) => (s.roomName || extractRoomName(s.classroom)) === roomFilter);
+    }
+
     async function loadRosterSessions() {
       const tbody = document.getElementById('session-monitor-tbody');
       tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">กำลังโหลดรายชื่อนักเรียนและสถานะเซสชัน...</td></tr>';
@@ -271,74 +352,103 @@
           tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">โหลดข้อมูลล้มเหลว: ${res.error || 'ไม่สามารถดึงข้อมูลได้'}</td></tr>`;
           return;
         }
-        if (res.students.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">ไม่มีข้อมูลนักเรียนในชีตรายชื่อ</td></tr>';
-          return;
-        }
-        tbody.innerHTML = '';
-        res.students.forEach((st) => {
-          const tr = document.createElement('tr');
-          tr.className = 'hover:bg-slate-50 transition-colors';
-          let statusBadge = '';
-          if (st.isOnline || st.status === 'กำลังสอบอยู่') {
-            statusBadge = '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 text-[11px]"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> กำลังสอบอยู่</span>';
-          } else if (st.status === 'ส่งข้อสอบแล้ว') {
-            statusBadge = '<span class="px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700 text-[11px]">✓ ส่งข้อสอบแล้ว</span>';
-          } else {
-            statusBadge = '<span class="px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-500 text-[11px]">⚪ ยังไม่เข้าสอบ</span>';
-          }
+        rosterStudents = res.students;
 
-          let actionBtn = '';
-          if (st.isOnline || st.status === 'กำลังสอบอยู่') {
-            actionBtn = `<button class="btn-force-logout px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-medium shadow-sm transition-colors text-xs" data-id="${st.studentId}" data-name="${st.name}">🔴 สั่งล็อกเอาต์</button>`;
-          } else {
-            actionBtn = `<button class="btn-reset-single px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded font-medium transition-colors text-xs" data-id="${st.studentId}">🔓 ล้างเซสชัน</button>`;
-          }
-
-          tr.innerHTML = `
-            <td class="p-2.5 font-mono font-bold text-slate-700">${st.studentId}</td>
-            <td class="p-2.5 font-semibold text-slate-800">${st.name}</td>
-            <td class="p-2.5 text-slate-500">${st.classroom}</td>
-            <td class="p-2.5">${statusBadge}</td>
-            <td class="p-2.5 text-right space-x-1">${actionBtn}</td>
-          `;
-          tbody.appendChild(tr);
+        // Populate room filter dropdown preserving current selection if valid
+        const filterEl = document.getElementById('session-room-filter');
+        const prevRoom = filterEl.value || 'ALL';
+        const rooms = Array.from(new Set(rosterStudents.map(s => s.roomName || extractRoomName(s.classroom)).filter(Boolean)));
+        filterEl.innerHTML = '<option value="ALL">ทุกห้องเรียน</option>';
+        rooms.forEach((rm) => {
+          const opt = document.createElement('option');
+          opt.value = rm;
+          opt.innerText = rm;
+          filterEl.appendChild(opt);
         });
+        filterEl.value = rooms.includes(prevRoom) ? prevRoom : 'ALL';
 
-        tbody.querySelectorAll('.btn-force-logout').forEach((btn) => {
-          btn.onclick = async () => {
-            const sid = btn.getAttribute('data-id');
-            const sname = btn.getAttribute('data-name');
-            if (!confirm(`คุณต้องการสั่งล็อกเอาต์ (Force Logout) นักเรียน "${sname}" (รหัส ${sid}) ใช่หรือไม่?\n\nนักเรียนจะถูกเตะออกจากหน้าทำข้อสอบทันที`)) return;
-            btn.disabled = true;
-            btn.innerText = 'กำลังส่งคำสั่ง...';
-            try {
-              const r = await transport.forceLogoutStudent({ studentId: sid, teacherPin: currentTeacherPin });
-              alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
-            } catch (err) {
-              alert('❌ เกิดข้อผิดพลาด: ' + err.message);
-            }
-            await loadRosterSessions();
-          };
-        });
-
-        tbody.querySelectorAll('.btn-reset-single').forEach((btn) => {
-          btn.onclick = async () => {
-            const sid = btn.getAttribute('data-id');
-            btn.disabled = true;
-            btn.innerText = 'กำลังล้าง...';
-            try {
-              const r = await transport.resetStudentSession(sid, currentTeacherPin);
-              alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
-            } catch (err) {
-              alert('❌ เกิดข้อผิดพลาด: ' + err.message);
-            }
-            await loadRosterSessions();
-          };
-        });
+        renderRosterSessions();
       } catch (err) {
         tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">เกิดข้อผิดพลาด: ${err.message}</td></tr>`;
       }
+    }
+
+    function renderRosterSessions() {
+      const tbody = document.getElementById('session-monitor-tbody');
+      const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
+      const filtered = getFilteredRoster(roomFilter);
+
+      const onlineCount = filtered.filter(s => s.isOnline || s.status === 'กำลังสอบอยู่').length;
+      const submittedCount = filtered.filter(s => s.status === 'ส่งข้อสอบแล้ว').length;
+      document.getElementById('session-stats-badge').innerText =
+        `กำลังสอบ ${onlineCount} | ส่งแล้ว ${submittedCount} | รวม ${filtered.length} คน`;
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">ไม่พบรายชื่อนักเรียนในกลุ่มที่เลือก</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = '';
+      filtered.forEach((st) => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50 transition-colors';
+        let statusBadge = '';
+        if (st.isOnline || st.status === 'กำลังสอบอยู่') {
+          statusBadge = '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 text-[11px]"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> กำลังสอบอยู่</span>';
+        } else if (st.status === 'ส่งข้อสอบแล้ว') {
+          statusBadge = '<span class="px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700 text-[11px]">✓ ส่งข้อสอบแล้ว</span>';
+        } else {
+          statusBadge = '<span class="px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-500 text-[11px]">⚪ ยังไม่เข้าสอบ</span>';
+        }
+
+        let actionBtn = '';
+        if (st.isOnline || st.status === 'กำลังสอบอยู่') {
+          actionBtn = `<button class="btn-force-logout px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-medium shadow-sm transition-colors text-xs" data-id="${st.studentId}" data-name="${st.name}">🔴 สั่งล็อกเอาต์</button>`;
+        } else {
+          actionBtn = `<button class="btn-reset-single px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded font-medium transition-colors text-xs" data-id="${st.studentId}">🔓 ล้างเซสชัน</button>`;
+        }
+
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono font-bold text-slate-700">${st.studentId}</td>
+          <td class="p-2.5 font-semibold text-slate-800">${st.name}</td>
+          <td class="p-2.5 text-slate-500">${st.classroom}</td>
+          <td class="p-2.5">${statusBadge}</td>
+          <td class="p-2.5 text-right space-x-1">${actionBtn}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll('.btn-force-logout').forEach((btn) => {
+        btn.onclick = async () => {
+          const sid = btn.getAttribute('data-id');
+          const sname = btn.getAttribute('data-name');
+          if (!confirm(`คุณต้องการสั่งล็อกเอาต์ (Force Logout) นักเรียน "${sname}" (รหัส ${sid}) ใช่หรือไม่?\n\nนักเรียนจะถูกเตะออกจากหน้าทำข้อสอบทันที`)) return;
+          btn.disabled = true;
+          btn.innerText = 'กำลังส่งคำสั่ง...';
+          try {
+            const r = await transport.forceLogoutStudent({ studentId: sid, teacherPin: currentTeacherPin });
+            alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+          } catch (err) {
+            alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+          }
+          await loadRosterSessions();
+        };
+      });
+
+      tbody.querySelectorAll('.btn-reset-single').forEach((btn) => {
+        btn.onclick = async () => {
+          const sid = btn.getAttribute('data-id');
+          btn.disabled = true;
+          btn.innerText = 'กำลังล้าง...';
+          try {
+            const r = await transport.resetStudentSession(sid, currentTeacherPin);
+            alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+          } catch (err) {
+            alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+          }
+          await loadRosterSessions();
+        };
+      });
     }
 
     async function loadSubmissions() {
