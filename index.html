@@ -97,8 +97,11 @@
         </button>
       </form>
 
-      <!-- Teacher Portal Link Only (GAS config removed as requested) -->
-      <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-end text-xs text-slate-500">
+      <!-- Teacher Portal Link & Reset Session -->
+      <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+        <button type="button" onclick="if(confirm('ต้องการล้างข้อมูลการสอบที่จำไว้ในเครื่องนี้หรือไม่?')){localStorage.clear();sessionStorage.clear();location.href=location.pathname;}" class="text-slate-400 hover:text-rose-600 text-[11px] underline">
+          🗑 ล้างข้อมูลที่จำไว้ในเครื่องนี้
+        </button>
         <a href="./teacher.html" class="text-indigo-600 hover:text-indigo-800 font-semibold">
           👩‍🏫 หน้าตรวจข้อสอบสำหรับครู →
         </a>
@@ -335,8 +338,13 @@
     const modeBadge = document.getElementById('mode-badge');
     modeBadge.innerHTML = '<span class="text-emerald-600 font-semibold">● เชื่อมต่อระบบสอบ Google Apps Script เรียบร้อย</span>';
 
-    // Determine Exam Set
+    // Reset / Clear cache trigger via URL (e.g. ?reset=1 or ?clear=1)
     const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.has('reset') || urlParams.has('clear')) {
+      localStorage.clear();
+      sessionStorage.clear();
+      window.location.replace(window.location.pathname);
+    }
     const selectEl = document.getElementById('select-exam-set');
     if (urlParams.get('exam') && EXAM_SETS[urlParams.get('exam')]) {
       selectEl.value = urlParams.get('exam');
