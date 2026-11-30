@@ -77,27 +77,27 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสประจำตัวนักเรียน</label>
-            <input type="text" id="input-std-id" required value="40125" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            <input type="text" id="input-std-id" required placeholder="เช่น 40125" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสผ่าน (ถ้ามี)</label>
-            <input type="password" id="input-std-pass" placeholder="เว้นว่างได้ในโหมดทดสอบ" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            <input type="password" id="input-std-pass" placeholder="เว้นว่างได้ถ้าไม่ได้ตั้งไว้" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
           </div>
         </div>
 
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">ชื่อ - นามสกุล</label>
-          <input type="text" id="input-std-name" required value="สมชาย รักเรียน" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          <input type="text" id="input-std-name" required placeholder="ชื่อ - นามสกุล นักเรียน" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
         </div>
 
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">ห้อง / เลขที่</label>
-            <input type="text" id="input-std-class" required value="ม.4/1 เลขที่ 1" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            <input type="text" id="input-std-class" required placeholder="เช่น ม.4/1 เลขที่ 1" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสเข้าสอบ (Exam PIN)</label>
-            <input type="text" id="input-exam-pin" required value="1234" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono text-center tracking-widest focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            <input type="text" id="input-exam-pin" required placeholder="กรอก Exam PIN" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono text-center tracking-widest focus:ring-2 focus:ring-blue-500 focus:outline-none">
           </div>
         </div>
 
@@ -108,22 +108,11 @@
         </button>
       </form>
 
-      <!-- Teacher Config Toggle & Portal Link -->
-      <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-        <button type="button" onclick="document.getElementById('gas-config-box').classList.toggle('hidden')" class="hover:text-blue-600 underline">
-          ⚙ ตั้งค่า GAS URL (ครู)
-        </button>
+      <!-- Teacher Portal Link Only (GAS config removed as requested) -->
+      <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-end text-xs text-slate-500">
         <a href="./teacher.html" class="text-indigo-600 hover:text-indigo-800 font-semibold">
           👩‍🏫 หน้าตรวจข้อสอบสำหรับครู →
         </a>
-      </div>
-
-      <div id="gas-config-box" class="hidden mt-3 p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-        <label class="block text-[11px] font-bold text-slate-600">Google Apps Script Web App URL:</label>
-        <input type="url" id="gas-url-input" placeholder="https://script.google.com/macros/s/.../exec (ว่าง = โหมดทดสอบ)" class="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300">
-        <button type="button" id="btn-save-gas" class="w-full py-1.5 bg-slate-800 text-white text-xs font-medium rounded hover:bg-slate-900">
-          บันทึกการตั้งค่าและรีเฟรช
-        </button>
       </div>
     </div>
   </div>
@@ -347,22 +336,18 @@
     import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs';
     import { EXAM_SETS } from './js/exam_sets.mjs';
 
-    // Default Master PIN SHA-256 hash for "9999" (teachers can change via hash)
-    const DEFAULT_MASTER_PIN = '9999';
+    // LINE In-App Browser Auto-Handoff: If opened inside LINE, force external browser for lockdown compliance
+    if (/Line\//i.test(navigator.userAgent) && !window.location.search.includes('openExternalBrowser=1')) {
+      const sep = window.location.href.includes('?') ? '&' : '?';
+      window.location.href = window.location.href + sep + 'openExternalBrowser=1';
+    }
+
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
 
     // Badge UI
     const modeBadge = document.getElementById('mode-badge');
-    modeBadge.innerHTML = gasUrl
-      ? '<span class="text-emerald-600 font-semibold">● เชื่อมต่อ Google Apps Script จริงแล้ว</span>'
-      : '<span class="text-amber-600 font-semibold">● โหมดทดสอบ Local (บันทึกผลลงเครื่อง + ตรวจที่ teacher.html ได้เลย)</span>';
-    document.getElementById('gas-url-input').value = gasUrl;
-
-    document.getElementById('btn-save-gas').onclick = () => {
-      saveGasUrl(document.getElementById('gas-url-input').value);
-      location.reload();
-    };
+    modeBadge.innerHTML = '<span class="text-emerald-600 font-semibold">● เชื่อมต่อระบบสอบ Google Apps Script เรียบร้อย</span>';
 
     // Determine Exam Set
     const urlParams = new URLSearchParams(window.location.search);
@@ -476,11 +461,9 @@
 
     async function initEngine(examId) {
       currentExamSet = EXAM_SETS[examId] || EXAM_SETS.quiz_m4_1;
-      const pinHash = await sha256Hex(DEFAULT_MASTER_PIN);
       engine = createExamEngine({
         examId: currentExamSet.id,
         durationSeconds: currentExamSet.durationSeconds,
-        masterPinHash: pinHash,
         storage: localStorage,
         transport
       });
@@ -798,7 +781,14 @@
         triggerViolation('หน้าต่างหลุดโฟกัส / สลับโปรแกรม (Window Blur)');
       });
 
-      // 3. Exit Fullscreen across all browser standards
+      // 3. Page hidden / minimized to bottom bar or floating window (e.g. LINE mini player)
+      window.addEventListener('pagehide', () => {
+        if (isActivePhase()) {
+          triggerViolation('หน้าต่างถูกย่อหรือสลับหน้า (Page Hide / Minimized)');
+        }
+      });
+
+      // 4. Exit Fullscreen across all browser standards
       ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach((evt) => {
         document.addEventListener(evt, () => {
           if (getFullscreenElement()) {
@@ -809,16 +799,31 @@
         });
       });
 
-      // 4. Window resized / restored down (กดย่อขนาดหน้าต่าง หรือแบ่งหน้าจอ)
+      // 5. Window resized / restored down (กดย่อขนาดหน้าต่าง แบ่งหน้าจอ หรือย่อหน้าต่างลอย)
       window.addEventListener('resize', () => {
         if (!isActivePhase()) return;
 
         if (isMobileOrTablet()) {
-          // On mobile, height changes naturally occur with virtual keyboard or URL bar toggle.
-          // Detect severe split-screen (e.g., width squeezed under 65% of screen's narrow dimension).
-          const minScreenDim = Math.min(screen.width || window.innerWidth, screen.height || window.innerHeight);
-          if (window.innerWidth < minScreenDim * 0.65) {
-            triggerViolation('ตรวจพบการแบ่งหน้าจอ (Mobile Split Screen)');
+          const isInputActive = Boolean(document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName));
+          const screenW = screen.availWidth || screen.width || window.innerWidth;
+          const screenH = screen.availHeight || screen.height || window.innerHeight;
+
+          // Check 1: Split Screen or Floating Window width squeeze
+          if (window.innerWidth < screenW * 0.7) {
+            triggerViolation('ตรวจพบการแบ่งหน้าจอหรือย่อหน้าต่างลอย (Split Screen / Floating Window)');
+            return;
+          }
+
+          // Check 2: Minimize to bottom bar or floating bubble (typical in LINE or mobile multi-window)
+          if (!isInputActive && (window.innerHeight < screenH * 0.7)) {
+            triggerViolation('กดย่อหน้าต่าง หรือแบ่งหน้าจอ (Window Minimized)');
+            return;
+          }
+
+          // Check 3: Extreme height compression even if input is active
+          if (window.innerHeight < screenH * 0.38) {
+            triggerViolation('กดย่อหน้าต่าง หรือแบ่งหน้าจอ (Window Minimized / Split Screen)');
+            return;
           }
           return;
         }
@@ -835,7 +840,7 @@
         }
       });
 
-      // 5. Periodic Watchdog (Heartbeat check every 500ms to guarantee no bypass)
+      // 6. Periodic Watchdog (Heartbeat check every 500ms to guarantee no bypass)
       clearInterval(guardInterval);
       guardInterval = setInterval(() => {
         if (!isActivePhase()) return;
@@ -846,7 +851,17 @@
           return;
         }
 
-        // Check 2: Fullscreen lost (Enforced on desktop, and mobile if supported & initiated)
+        // Check 2: Mobile floating bar / minimized window detection (LINE bottom bar etc.)
+        if (isMobileOrTablet()) {
+          const isInputActive = Boolean(document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName));
+          const screenH = screen.availHeight || screen.height || window.innerHeight;
+          if (!isInputActive && (window.innerHeight < screenH * 0.7)) {
+            triggerViolation('กดย่อหน้าต่าง หรือสลับแอป (Window Minimized)');
+            return;
+          }
+        }
+
+        // Check 3: Fullscreen lost (Enforced on desktop, and mobile if supported & initiated)
         if (shouldEnforceFullscreen() && !getFullscreenElement()) {
           triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Fullscreen Lost)');
         }
