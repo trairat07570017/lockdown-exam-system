@@ -85,4 +85,11 @@ test('live GAS mode sends POST JSON with text/plain header to avoid CORS preflig
   assert.equal(capturedCalls.length, 1);
   assert.equal(capturedCalls[0].opts.method, 'POST');
   assert.equal(capturedCalls[0].opts.headers['Content-Type'], 'text/plain;charset=utf-8');
+
+  // Verify teacher pin sends action verifyTeacherPin
+  await transport.verifyTeacherPin('9999');
+  assert.equal(capturedCalls.length, 2);
+  const verifyCall = JSON.parse(capturedCalls[1].opts.body);
+  assert.equal(verifyCall.action, 'verifyTeacherPin');
+  assert.equal(verifyCall.pin, '9999');
 });

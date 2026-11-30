@@ -22,10 +22,10 @@ function initialSetup() {
   let cfgSheet = ss.getSheetByName(SHEET_CONFIG);
   if (!cfgSheet) {
     cfgSheet = ss.insertSheet(SHEET_CONFIG);
-    cfgSheet.appendRow(["รหัสชุดข้อสอบ (examId)", "รหัสเข้าสอบ (Exam PIN)", "เปิดรับคำตอบ (TRUE/FALSE)"]);
-    cfgSheet.appendRow(["quiz_m4_1", "1234", true]);
-    cfgSheet.appendRow(["midterm_m4", "5678", true]);
-    cfgSheet.getRange(1, 1, 1, 3).setFontWeight("bold").setBackground("#dbeafe");
+    cfgSheet.appendRow(["รหัสชุดข้อสอบ (examId)", "รหัสเข้าสอบ (Exam PIN)", "เปิดรับคำตอบ (TRUE/FALSE)", "รหัสครู/ปลดล็อก (Master PIN)"]);
+    cfgSheet.appendRow(["quiz_m4_1", "1234", true, "9999"]);
+    cfgSheet.appendRow(["midterm_m4", "5678", true, ""]);
+    cfgSheet.getRange(1, 1, 1, 4).setFontWeight("bold").setBackground("#dbeafe");
   }
 
   // 2. รายชื่อนักเรียน & Single Active Session
@@ -88,6 +88,7 @@ function doPost(e) {
 
     if (action === "login") return handleLogin(data);
     if (action === "submitExam") return handleSubmitExam(data);
+    if (action === "verifyTeacherPin") return handleVerifyTeacherPin(data);
     if (action === "getSubmissions") return handleGetSubmissions(data);
     if (action === "saveGrade") return handleSaveGrade(data);
 
@@ -95,6 +96,38 @@ function doPost(e) {
   } catch (err) {
     return jsonResponse({ ok: false, error: err.toString() });
   }
+}
+
+function getMasterPinFromSheet(cfgSheet) {
+  if (!cfgSheet) return "9999";
+  const rows = cfgSheet.getDataRange().getValues();
+  // 1. ตรวจสอบแถวที่ระบุคำว่า MASTER_PIN / รหัสครู / รหัสปลดล็อก ในคอลัมน์ A
+  for (let i = 1; i < rows.length; i++) {
+    const key = String(rows[i][0] || "").trim().toUpperCase();
+    if (key === "MASTER_PIN" || key === "MASTER PIN" || key === "รหัสครู" || key === "รหัสปลดล็อก") {
+      const pin = String(rows[i][1] || "").trim();
+      if (pin) return pin;
+    }
+  }
+  // 2. ตรวจสอบคอลัมน์ D (index 3) ในแถวที่ 2 เป็นต้นไป
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].length > 3) {
+      const pin = String(rows[i][3] || "").trim();
+      if (pin) return pin;
+    }
+  }
+  return "9999";
+}
+
+function handleVerifyTeacherPin(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const expectedPin = getMasterPinFromSheet(cfgSheet);
+  const inputPin = String(data.pin || "").trim();
+  if (inputPin && inputPin === expectedPin) {
+    return jsonResponse({ ok: true, message: "PIN ถูกต้อง" });
+  }
+  return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
 }
 
 function handleLogin(data) {
@@ -159,10 +192,16 @@ function handleLogin(data) {
     }
   }
 
+  // อ่าน Master PIN จากชีตเพื่อแปลงเป็น SHA-256 Hash สำหรับปลดล็อกเครื่องสอบแบบออฟไลน์
+  const masterPin = getMasterPinFromSheet(cfgSheet);
+  const rawHash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, masterPin, Utilities.Charset.UTF_8);
+  const masterPinHash = rawHash.map(b => (b < 0 ? b + 256 : b).toString(16).padStart(2, '0')).join('');
+
   return jsonResponse({
     ok: true,
     sessionToken: newToken,
-    student: studentInfo
+    student: studentInfo,
+    masterPinHash: masterPinHash
   });
 }
 
@@ -251,6 +290,13 @@ function handleSubmitExam(data) {
 
 function handleGetSubmissions(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const expectedPin = getMasterPinFromSheet(cfgSheet);
+  const teacherPin = String(data.teacherPin || "").trim();
+  if (!teacherPin || teacherPin !== expectedPin) {
+    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
+  }
+
   const resSheet = ss.getSheetByName(SHEET_RESULTS);
   if (!resSheet) return jsonResponse({ ok: true, submissions: [] });
 
@@ -304,6 +350,13 @@ function handleGetSubmissions(data) {
 
 function handleSaveGrade(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const expectedPin = getMasterPinFromSheet(cfgSheet);
+  const teacherPin = String(data.teacherPin || "").trim();
+  if (!teacherPin || teacherPin !== expectedPin) {
+    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
+  }
+
   const resSheet = ss.getSheetByName(SHEET_RESULTS);
   if (!resSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตผลการสอบ" });
 

@@ -28,7 +28,7 @@
       <form id="teacher-pin-form" class="space-y-4">
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">กรอกรหัส Master PIN ของครู:</label>
-          <input type="password" id="teacher-pin-input" required placeholder="รหัสทดสอบเริ่มต้น: 9999" class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-center font-mono tracking-widest text-lg">
+          <input type="password" id="teacher-pin-input" required placeholder="กรอก Master PIN ของครู (ตั้งค่าในชีต)" class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-center font-mono tracking-widest text-lg">
         </div>
         <div id="teacher-login-err" class="hidden text-xs text-rose-600 bg-rose-50 p-2 rounded">❌ รหัสไม่ถูกต้อง</div>
         <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shadow text-sm">
@@ -136,10 +136,10 @@
     import { EXAM_SETS } from './js/exam_sets.mjs';
     import { gradeExamSubmission } from './js/exam_scoring.mjs';
 
-    const DEFAULT_MASTER_PIN = '9999';
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
 
+    let currentTeacherPin = '';
     let submissions = [];
     let selectedSub = null;
     // Holds active Red Pen canvas editors per question index
@@ -150,16 +150,31 @@
     document.getElementById('teacher-pin-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const inputPin = document.getElementById('teacher-pin-input').value.trim();
-      const inputHash = await sha256Hex(inputPin);
-      const validHash = await sha256Hex(DEFAULT_MASTER_PIN);
+      const errBox = document.getElementById('teacher-login-err');
+      errBox.classList.add('hidden');
 
-      if (inputHash === validHash) {
-        document.getElementById('teacher-login').classList.add('hidden');
-        document.getElementById('teacher-app').classList.remove('hidden');
-        document.getElementById('teacher-app').classList.add('flex');
-        initTeacherApp();
-      } else {
-        document.getElementById('teacher-login-err').classList.remove('hidden');
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+      submitBtn.disabled = true;
+      submitBtn.innerText = 'กำลังตรวจสอบกับ Google Sheets...';
+
+      try {
+        const res = await transport.verifyTeacherPin(inputPin);
+        if (res.ok) {
+          currentTeacherPin = inputPin;
+          document.getElementById('teacher-login').classList.add('hidden');
+          document.getElementById('teacher-app').classList.remove('hidden');
+          document.getElementById('teacher-app').classList.add('flex');
+          initTeacherApp();
+        } else {
+          errBox.innerText = '❌ ' + (res.error || 'รหัส Master PIN ไม่ถูกต้อง');
+          errBox.classList.remove('hidden');
+        }
+      } catch (err) {
+        errBox.innerText = '❌ เชื่อมต่อไม่สำเร็จ: ' + err.message;
+        errBox.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerText = 'เข้าสู่ระบบตรวจข้อสอบ';
       }
     });
 
@@ -186,7 +201,7 @@
       listEl.innerHTML = '<div class="p-4 text-xs text-slate-400 text-center">กำลังโหลดข้อมูล...</div>';
 
       try {
-        const res = await transport.getSubmissions(examFilter);
+        const res = await transport.getSubmissions(examFilter, currentTeacherPin);
         submissions = res.submissions || [];
         document.getElementById('sub-count').innerText = submissions.length;
         renderSubmissionsList();
@@ -491,7 +506,8 @@
           examId: selectedSub.examId,
           rubricScores: currentRubricScores,
           teacherComment: document.getElementById('teacher-comment-input').value,
-          annotatedImages
+          annotatedImages,
+          teacherPin: currentTeacherPin
         });
 
         if (res.ok) {
