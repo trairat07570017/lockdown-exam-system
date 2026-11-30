@@ -56,6 +56,7 @@
           <option value="midterm_m4">ข้อสอบกลางภาค ม.4 (15 ปรนัย + 2 อัตนัย)</option>
         </select>
         <button id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรชข้อมูล</button>
+        <button id="btn-reset-session-tool" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg">🔓 ปลดล็อก Session</button>
         <a href="./index.html" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">หน้าสอบ นร.</a>
       </div>
     </header>
@@ -191,6 +192,16 @@
       document.getElementById('btn-refresh-subs').onclick = loadSubmissions;
       document.getElementById('filter-exam-set').onchange = loadSubmissions;
       document.getElementById('btn-save-grade').onclick = saveCurrentGrade;
+      document.getElementById('btn-reset-session-tool').onclick = async () => {
+        const stdId = prompt('กรอกรหัสประจำตัวนักเรียนที่ต้องการปลดล็อก Session (เพื่อให้เข้าสอบจากเครื่องใหม่ได้):');
+        if (!stdId || !stdId.trim()) return;
+        try {
+          const res = await transport.resetStudentSession(stdId.trim(), currentTeacherPin);
+          alert(res.ok ? ('✓ ' + res.message) : ('❌ ' + (res.error || 'ล้มเหลว')));
+        } catch (e) {
+          alert('❌ เกิดข้อผิดพลาด: ' + e.message);
+        }
+      };
 
       await loadSubmissions();
     }

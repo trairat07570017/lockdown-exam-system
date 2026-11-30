@@ -74,30 +74,19 @@
           </select>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสประจำตัวนักเรียน</label>
-            <input type="text" id="input-std-id" required placeholder="เช่น 40125" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสผ่าน (ถ้ามี)</label>
-            <input type="password" id="input-std-pass" placeholder="เว้นว่างได้ถ้าไม่ได้ตั้งไว้" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
-          </div>
-        </div>
-
         <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">ชื่อ - นามสกุล</label>
-          <input type="text" id="input-std-name" required placeholder="ชื่อ - นามสกุล นักเรียน" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสประจำตัวนักเรียน</label>
+          <input type="text" id="input-std-id" required placeholder="กรอกรหัสประจำตัว เช่น 40125" class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none">
         </div>
 
         <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">ห้อง / เลขที่</label>
-            <input type="text" id="input-std-class" required placeholder="เช่น ม.4/1 เลขที่ 1" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
-          </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสเข้าสอบ (Exam PIN)</label>
             <input type="text" id="input-exam-pin" required placeholder="กรอก Exam PIN" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono text-center tracking-widest focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">รหัสผ่าน (ถ้ามี)</label>
+            <input type="password" id="input-std-pass" placeholder="เว้นว่างได้" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
           </div>
         </div>
 
@@ -117,21 +106,30 @@
     </div>
   </div>
 
-  <!-- 2. LOCKDOWN AGREEMENT SCREEN -->
+  <!-- 2. LOCKDOWN AGREEMENT SCREEN (Focus-Only Safety Mode) -->
   <div id="agreement-screen" class="hidden min-h-screen flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-8 text-center">
-      <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
-        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+      <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-3">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
       </div>
-      <h2 class="text-2xl font-bold text-slate-800 mb-2">ยินยอมเข้าสู่โหมดเต็มหน้าจอ</h2>
-      <p id="agreement-exam-title" class="text-sm font-medium text-blue-700 mb-4"></p>
+      <h2 class="text-2xl font-bold text-slate-800 mb-1">ยินยอมเข้าสู่ห้องสอบความปลอดภัย</h2>
+      <p id="agreement-exam-title" class="text-sm font-semibold text-blue-700 mb-4"></p>
+
+      <!-- Student Verified Info Box (Auto-fetched from Sheet) -->
+      <div class="bg-blue-50 border border-blue-200 rounded-xl p-3.5 mb-4 text-left">
+        <div class="text-[11px] font-bold text-blue-600 uppercase tracking-wider mb-1">ข้อมูลผู้เข้าสอบ (จากฐานข้อมูลชีต):</div>
+        <div class="text-base font-bold text-slate-800" id="agreement-student-name"></div>
+        <div class="text-xs text-slate-600 mt-0.5" id="agreement-student-meta"></div>
+      </div>
+
       <div class="space-y-2 text-left bg-slate-50 p-4 rounded-xl text-xs text-slate-600 border border-slate-200 mb-6">
-        <div>✓ ห้ามย่อหน้าต่าง สลับแท็บ หรือเปิดโปรแกรมอื่น (หลุดจอ = ล็อกทันที)</div>
-        <div>✓ สถานะการสอบ คำตอบ และเวลา จะถูกเซฟลงเครื่องตลอดเวลา (กด F5 ไม่สามารถล้างสถานะล็อกได้)</div>
-        <div>✓ ห้ามคลิกขวา คัดลอกข้อความ หรือกดแคปหน้าจอ</div>
+        <div>✓ ห้ามสลับแท็บ ย่อเบราว์เซอร์ หรือเปิดแอปอื่นเด็ดขาด (ตรวจพบ = ล็อกหน้าจอทันที)</div>
+        <div>✓ อนุญาตให้ 1 รหัสประจำตัวเข้าสอบได้เพียง 1 เครื่องเท่านั้น</div>
+        <div>✓ ห้ามคลิกขวา คัดลอกข้อความ หรือจับภาพหน้าจอ</div>
+        <div>✓ คำตอบและภาพทดเลขจะถูกเซฟอัตโนมัติ (หากเครื่องดับหรือรีเฟรช สามารถทำต่อได้)</div>
       </div>
-      <button id="btn-start-fullscreen" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-lg text-base">
-        ยินยอมและเริ่มทำข้อสอบ (Fullscreen)
+      <button id="btn-start-exam" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-lg text-base">
+        ยินยอมและเริ่มทำข้อสอบ
       </button>
     </div>
   </div>
@@ -204,7 +202,7 @@
       </section>
 
       <!-- Right: Digital Work Canvas -->
-      <section class="w-full lg:w-1/2 flex flex-col bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden min-h-[380px]">
+      <section id="scratch-section" class="w-full lg:w-1/2 flex flex-col bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden min-h-[380px] transition-all duration-200">
         <div class="bg-slate-50 border-b border-slate-200 px-3 py-2 flex items-center justify-between flex-wrap gap-2">
           <div class="flex items-center gap-1.5">
             <span id="canvas-title" class="text-xs font-bold text-slate-700 mr-1">✍ กระดานเขียนวิธีทำ / ทดเลข</span>
@@ -215,6 +213,7 @@
             <button id="btn-eraser" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
           </div>
           <div class="flex items-center gap-1.5">
+            <button type="button" id="btn-toggle-canvas-expand" class="px-2 py-1 text-xs rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold lg:hidden">⛶ ขยายกระดาน</button>
             <button id="btn-undo" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
             <button id="btn-clear" class="px-2 py-1 text-xs rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100">🗑 ล้าง</button>
           </div>
@@ -252,19 +251,6 @@
     </div>
   </div>
 
-  <!-- 3.2 FULLSCREEN RESUME MODAL (Anti-F5 / Lost Fullscreen Resume) -->
-  <div id="fs-resume-modal" class="hidden fixed inset-0 bg-slate-900/95 backdrop-blur-md z-50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-8 text-center">
-      <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
-        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
-      </div>
-      <h3 class="text-xl font-bold text-slate-800 mb-2">กลับเข้าสู่โหมดเต็มหน้าจอ</h3>
-      <p class="text-xs text-slate-500 mb-6">ระบบตรวจพบว่าหน้าจอไม่ได้อยู่ในโหมดเต็มหน้าจอ กรุณากดปุ่มด้านล่างเพื่อเข้าสู่โหมดเต็มหน้าจอและทำข้อสอบต่อ</p>
-      <button type="button" id="btn-resume-fullscreen" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg text-sm">
-        เข้าสู่โหมดเต็มหน้าจอเพื่อทำข้อสอบต่อ
-      </button>
-    </div>
-  </div>
 
   <!-- 4. LOCKOUT MODAL -->
   <div id="lockout-modal" class="hidden fixed inset-0 bg-slate-900/95 backdrop-blur-md z-50 flex items-center justify-center p-4">
@@ -368,96 +354,6 @@
     let renderedPngCache = {};
     let isSubmitting = false;
     let securityAttached = false;
-    let hasEnteredFullscreen = false;
-
-    // Mobile / Tablet Detection
-    function isMobileOrTablet() {
-      const ua = navigator.userAgent || '';
-      const mobileRegex = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|mobile|CriOS/i;
-      const isTouch = Boolean(navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
-      return mobileRegex.test(ua) || (isTouch && window.innerWidth <= 1024);
-    }
-
-    // Check if Fullscreen API is genuinely supported on DOM elements
-    function isFullscreenSupported() {
-      const isIPhone = /iPhone|iPod/i.test(navigator.userAgent || '');
-      if (isIPhone) return false;
-      const docEl = document.documentElement;
-      return Boolean(
-        document.fullscreenEnabled ||
-        document.webkitFullscreenEnabled ||
-        (docEl && (docEl.requestFullscreen || docEl.webkitRequestFullscreen))
-      );
-    }
-
-    // Determine if Fullscreen should be actively enforced
-    function shouldEnforceFullscreen() {
-      if (!isFullscreenSupported()) return false;
-      if (isMobileOrTablet()) {
-        return hasEnteredFullscreen;
-      }
-      return true;
-    }
-
-    // Cross-browser Fullscreen Helpers
-    function getFullscreenElement() {
-      return document.fullscreenElement ||
-             document.webkitFullscreenElement ||
-             document.mozFullScreenElement ||
-             document.msFullscreenElement || null;
-    }
-
-    async function requestAppFullscreen() {
-      if (!isFullscreenSupported()) return;
-      const docEl = document.documentElement;
-      try {
-        if (docEl.requestFullscreen) {
-          await docEl.requestFullscreen();
-        } else if (docEl.webkitRequestFullscreen) {
-          await docEl.webkitRequestFullscreen();
-        } else if (docEl.mozRequestFullScreen) {
-          await docEl.mozRequestFullScreen();
-        } else if (docEl.msRequestFullscreen) {
-          await docEl.msRequestFullscreen();
-        }
-        if (getFullscreenElement()) {
-          hasEnteredFullscreen = true;
-        }
-      } catch (err) {
-        console.warn('Fullscreen request rejected or not supported:', err);
-      }
-    }
-
-    async function exitAppFullscreen() {
-      try {
-        if (document.exitFullscreen) {
-          await document.exitFullscreen();
-        } else if (document.webkitExitFullscreen) {
-          await document.webkitExitFullscreen();
-        } else if (document.mozCancelFullScreen) {
-          await document.mozCancelFullScreen();
-        } else if (document.msExitFullscreen) {
-          await document.msExitFullscreen();
-        }
-      } catch (err) {
-        // Ignore exit fullscreen errors
-      }
-    }
-
-    function showResumeFullscreenModal() {
-      if (!shouldEnforceFullscreen()) return;
-      document.getElementById('fs-resume-modal').classList.remove('hidden');
-      document.getElementById('exam-screen').style.filter = 'blur(10px)';
-    }
-
-    document.getElementById('btn-resume-fullscreen').onclick = async () => {
-      await requestAppFullscreen();
-      if (getFullscreenElement()) {
-        hasEnteredFullscreen = true;
-      }
-      document.getElementById('fs-resume-modal').classList.add('hidden');
-      document.getElementById('exam-screen').style.filter = 'none';
-    };
 
     async function initEngine(examId) {
       currentExamSet = EXAM_SETS[examId] || EXAM_SETS.quiz_m4_1;
@@ -472,11 +368,9 @@
       if (engine.restoreSession()) {
         const st = engine.getState();
         if (st.phase === 'ACTIVE' || st.phase === 'LOCKED') {
-          enterExamUI(st, false);
+          enterExamUI(st);
           if (st.phase === 'LOCKED') {
             showLockoutModal(st);
-          } else if (shouldEnforceFullscreen() && !getFullscreenElement()) {
-            showResumeFullscreenModal();
           }
           return true;
         }
@@ -509,7 +403,7 @@
       symBar.appendChild(btn);
     });
 
-    // Login Handler
+    // Login Handler (Auto-Roster Authentication & Single Active Session)
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const errBox = document.getElementById('login-error');
@@ -522,15 +416,13 @@
 
       const btn = document.getElementById('btn-login-submit');
       btn.disabled = true;
-      btn.innerText = 'กำลังตรวจสอบ...';
+      btn.innerText = 'กำลังตรวจสอบกับชีต...';
 
       try {
         const res = await engine.login({
-          studentId: document.getElementById('input-std-id').value,
-          password: document.getElementById('input-std-pass').value,
-          studentName: document.getElementById('input-std-name').value,
-          classroom: document.getElementById('input-std-class').value,
-          examPin: document.getElementById('input-exam-pin').value
+          studentId: document.getElementById('input-std-id').value.trim(),
+          password: document.getElementById('input-std-pass').value.trim(),
+          examPin: document.getElementById('input-exam-pin').value.trim()
         });
 
         if (!res.ok) {
@@ -541,12 +433,14 @@
 
         const st = engine.getState();
         if (st.phase === 'LOCKED' || st.phase === 'ACTIVE') {
-          enterExamUI(st, true);
+          enterExamUI(st);
           if (st.phase === 'LOCKED') showLockoutModal(st);
         } else {
           document.getElementById('login-screen').classList.add('hidden');
           document.getElementById('agreement-screen').classList.remove('hidden');
           document.getElementById('agreement-exam-title').innerText = currentExamSet.title;
+          document.getElementById('agreement-student-name').innerText = st.student.name || 'นักเรียน';
+          document.getElementById('agreement-student-meta').innerText = `รหัสประจำตัว: ${st.student.id} | ห้อง: ${st.student.classroom}`;
         }
       } catch (err) {
         errBox.innerText = 'เกิดข้อผิดพลาดในการเชื่อมต่อ: ' + err.message;
@@ -557,29 +451,17 @@
       }
     });
 
-    // Fullscreen Consent Start
-    document.getElementById('btn-start-fullscreen').addEventListener('click', async () => {
-      await requestAppFullscreen();
-      if (getFullscreenElement()) {
-        hasEnteredFullscreen = true;
-      }
+    // Agreement Consent Start (Focus-Only Lockdown)
+    document.getElementById('btn-start-exam').addEventListener('click', () => {
       engine.startExam();
-      enterExamUI(engine.getState(), true);
+      enterExamUI(engine.getState());
     });
 
-    function enterExamUI(state, requestFs) {
+    function enterExamUI(state) {
       document.getElementById('login-screen').classList.add('hidden');
       document.getElementById('agreement-screen').classList.add('hidden');
       document.getElementById('exam-screen').classList.remove('hidden');
       document.getElementById('exam-screen').classList.add('flex');
-
-      if (requestFs && !hasEnteredFullscreen) {
-        requestAppFullscreen().then(() => {
-          if (getFullscreenElement()) {
-            hasEnteredFullscreen = true;
-          }
-        });
-      }
 
       document.getElementById('header-subject').innerText = currentExamSet.subject;
       document.getElementById('header-student-name').innerText = state.student.name;
@@ -767,103 +649,31 @@
       // 1. Tab switch or window minimized to taskbar (Universal: mobile & desktop)
       document.addEventListener('visibilitychange', () => {
         if (isActivePhase() && document.hidden) {
-          triggerViolation('สลับแท็บ หรือย่อหน้าต่าง (Visibility Hidden)');
+          triggerViolation('สลับแท็บ หรือย่อเบราว์เซอร์ไปที่แถบงาน (Visibility Hidden)');
         }
       });
 
-      // 2. Window focus lost / switch application
+      // 2. Page hidden / switched away
+      window.addEventListener('pagehide', () => {
+        if (isActivePhase()) {
+          triggerViolation('หน้าต่างถูกปิด หรือสลับแอป (Page Hide)');
+        }
+      });
+
+      // 3. Application focus lost (Alt-Tab, opening another window on top)
       window.addEventListener('blur', () => {
         if (!isActivePhase()) return;
-        if (isMobileOrTablet() && !document.hidden) {
-          // On mobile devices, virtual keyboard popup and input focus trigger window.blur
-          return;
-        }
+        // Ignore blur when an input is actively focused (virtual keyboard or touch interaction)
+        if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
         triggerViolation('หน้าต่างหลุดโฟกัส / สลับโปรแกรม (Window Blur)');
       });
 
-      // 3. Page hidden / minimized to bottom bar or floating window (e.g. LINE mini player)
-      window.addEventListener('pagehide', () => {
-        if (isActivePhase()) {
-          triggerViolation('หน้าต่างถูกย่อหรือสลับหน้า (Page Hide / Minimized)');
-        }
-      });
-
-      // 4. Exit Fullscreen across all browser standards
-      ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach((evt) => {
-        document.addEventListener(evt, () => {
-          if (getFullscreenElement()) {
-            hasEnteredFullscreen = true;
-          } else if (isActivePhase() && shouldEnforceFullscreen()) {
-            triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Exit Fullscreen)');
-          }
-        });
-      });
-
-      // 5. Window resized / restored down (กดย่อขนาดหน้าต่าง แบ่งหน้าจอ หรือย่อหน้าต่างลอย)
-      window.addEventListener('resize', () => {
-        if (!isActivePhase()) return;
-
-        if (isMobileOrTablet()) {
-          const isInputActive = Boolean(document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName));
-          const screenW = screen.availWidth || screen.width || window.innerWidth;
-          const screenH = screen.availHeight || screen.height || window.innerHeight;
-
-          // Check 1: Split Screen or Floating Window width squeeze
-          if (window.innerWidth < screenW * 0.7) {
-            triggerViolation('ตรวจพบการแบ่งหน้าจอหรือย่อหน้าต่างลอย (Split Screen / Floating Window)');
-            return;
-          }
-
-          // Check 2: Minimize to bottom bar or floating bubble (typical in LINE or mobile multi-window)
-          if (!isInputActive && (window.innerHeight < screenH * 0.7)) {
-            triggerViolation('กดย่อหน้าต่าง หรือแบ่งหน้าจอ (Window Minimized)');
-            return;
-          }
-
-          // Check 3: Extreme height compression even if input is active
-          if (window.innerHeight < screenH * 0.38) {
-            triggerViolation('กดย่อหน้าต่าง หรือแบ่งหน้าจอ (Window Minimized / Split Screen)');
-            return;
-          }
-          return;
-        }
-
-        // Desktop checks:
-        if (isFullscreenSupported() && !getFullscreenElement()) {
-          triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อขนาดหน้าต่าง (Window Resized)');
-          return;
-        }
-        const widthDiff = screen.availWidth - window.innerWidth;
-        const heightDiff = screen.availHeight - window.innerHeight;
-        if (widthDiff > 60 || heightDiff > 100) {
-          triggerViolation('ย่อขนาดหน้าต่าง หรือแบ่งหน้าจอ (Window Resized / Split Screen)');
-        }
-      });
-
-      // 6. Periodic Watchdog (Heartbeat check every 500ms to guarantee no bypass)
+      // 4. Periodic Watchdog (Heartbeat check every 500ms)
       clearInterval(guardInterval);
       guardInterval = setInterval(() => {
         if (!isActivePhase()) return;
-
-        // Check 1: Switching tabs or minimizing (Universal for mobile & desktop)
         if (document.hidden) {
-          triggerViolation('สลับแท็บ หรือย่อหน้าต่าง (Visibility Hidden)');
-          return;
-        }
-
-        // Check 2: Mobile floating bar / minimized window detection (LINE bottom bar etc.)
-        if (isMobileOrTablet()) {
-          const isInputActive = Boolean(document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName));
-          const screenH = screen.availHeight || screen.height || window.innerHeight;
-          if (!isInputActive && (window.innerHeight < screenH * 0.7)) {
-            triggerViolation('กดย่อหน้าต่าง หรือสลับแอป (Window Minimized)');
-            return;
-          }
-        }
-
-        // Check 3: Fullscreen lost (Enforced on desktop, and mobile if supported & initiated)
-        if (shouldEnforceFullscreen() && !getFullscreenElement()) {
-          triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Fullscreen Lost)');
+          triggerViolation('สลับแท็บ หรือย่อเบราว์เซอร์ (Visibility Hidden)');
         }
       }, 500);
     }
@@ -893,16 +703,32 @@
       if (res.ok) {
         document.getElementById('lockout-modal').classList.add('hidden');
         if (canvas) canvas.style.filter = 'none';
-        await requestAppFullscreen();
-        if (getFullscreenElement()) {
-          hasEnteredFullscreen = true;
-        } else if (shouldEnforceFullscreen()) {
-          showResumeFullscreenModal();
-        }
       } else {
         document.getElementById('pin-error-msg').classList.remove('hidden');
       }
     };
+
+    // Toggle Mobile Canvas Expand
+    const expandBtn = document.getElementById('btn-toggle-canvas-expand');
+    if (expandBtn) {
+      expandBtn.onclick = () => {
+        const sec = document.getElementById('scratch-section');
+        const isExpanded = sec.classList.toggle('fixed');
+        if (isExpanded) {
+          sec.classList.add('inset-0', 'z-40', 'h-screen');
+          expandBtn.innerText = '✕ ย่อกระดาน';
+          expandBtn.classList.replace('bg-indigo-50', 'bg-rose-50');
+          expandBtn.classList.replace('text-indigo-700', 'text-rose-700');
+        } else {
+          sec.classList.remove('inset-0', 'z-40', 'h-screen');
+          expandBtn.innerText = '⛶ ขยายกระดาน';
+          expandBtn.classList.replace('bg-rose-50', 'bg-indigo-50');
+          expandBtn.classList.replace('text-rose-700', 'text-indigo-700');
+        }
+        resizeCanvas();
+        if (engine) redrawCanvasFromState(engine.getState().currentQIndex);
+      };
+    }
 
     // Canvas Drawing Logic
     function initCanvas() {
