@@ -167,7 +167,7 @@
         <div class="bg-slate-900 text-amber-400 px-3 py-1 rounded-lg font-mono font-bold text-base shadow-inner" id="exam-timer">
           50:00
         </div>
-        <button id="btn-submit-exam" class="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-lg shadow">
+        <button type="button" id="btn-submit-exam" class="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-lg shadow">
           ส่งข้อสอบ
         </button>
       </div>
@@ -238,6 +238,43 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- 3.1 CONFIRM SUBMIT MODAL (Custom In-DOM modal to prevent window.blur / exit fullscreen) -->
+  <div id="confirm-submit-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 text-center">
+      <div class="w-14 h-14 bg-rose-50 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-3">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+      </div>
+      <h3 class="text-xl font-bold text-slate-800 mb-1">ยืนยันการส่งข้อสอบ</h3>
+      <p id="confirm-modal-status" class="text-sm text-slate-600 mb-3"></p>
+      <div id="confirm-modal-warning" class="hidden text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-5 text-left space-y-1">
+        <div class="font-bold">⚠ คำเตือน: ยังมีข้อที่ไม่ได้ตอบ!</div>
+        <div>เมื่อกดยืนยันแล้วจะไม่สามารถกลับมาแก้ไขคำตอบได้อีก</div>
+      </div>
+      <div class="flex gap-3 justify-center">
+        <button type="button" id="btn-cancel-submit-modal" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-sm transition">
+          กลับไปทำต่อ
+        </button>
+        <button type="button" id="btn-confirm-submit-modal" class="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-sm shadow transition">
+          ยืนยันส่งข้อสอบทันที
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3.2 FULLSCREEN RESUME MODAL (Anti-F5 / Lost Fullscreen Resume) -->
+  <div id="fs-resume-modal" class="hidden fixed inset-0 bg-slate-900/95 backdrop-blur-md z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-8 text-center">
+      <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+      </div>
+      <h3 class="text-xl font-bold text-slate-800 mb-2">กลับเข้าสู่โหมดเต็มหน้าจอ</h3>
+      <p class="text-xs text-slate-500 mb-6">ระบบตรวจพบว่าหน้าจอไม่ได้อยู่ในโหมดเต็มหน้าจอ กรุณากดปุ่มด้านล่างเพื่อเข้าสู่โหมดเต็มหน้าจอและทำข้อสอบต่อ</p>
+      <button type="button" id="btn-resume-fullscreen" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg text-sm">
+        เข้าสู่โหมดเต็มหน้าจอเพื่อทำข้อสอบต่อ
+      </button>
+    </div>
   </div>
 
   <!-- 4. LOCKOUT MODAL -->
@@ -337,12 +374,66 @@
     let currentExamSet = EXAM_SETS[selectEl.value];
     let engine = null;
     let timerInterval = null;
+    let guardInterval = null;
     let canvas, ctx;
     let isDrawing = false;
     let currentTool = 'pen';
     let currentColor = '#1e293b';
     let currentStroke = null;
     let renderedPngCache = {};
+    let isSubmitting = false;
+
+    // Cross-browser Fullscreen Helpers
+    function getFullscreenElement() {
+      return document.fullscreenElement ||
+             document.webkitFullscreenElement ||
+             document.mozFullScreenElement ||
+             document.msFullscreenElement || null;
+    }
+
+    async function requestAppFullscreen() {
+      const docEl = document.documentElement;
+      try {
+        if (docEl.requestFullscreen) {
+          await docEl.requestFullscreen();
+        } else if (docEl.webkitRequestFullscreen) {
+          await docEl.webkitRequestFullscreen();
+        } else if (docEl.mozRequestFullScreen) {
+          await docEl.mozRequestFullScreen();
+        } else if (docEl.msRequestFullscreen) {
+          await docEl.msRequestFullscreen();
+        }
+      } catch (err) {
+        console.warn('Fullscreen request rejected or not supported:', err);
+      }
+    }
+
+    async function exitAppFullscreen() {
+      try {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (document.webkitExitFullscreen) {
+          await document.webkitExitFullscreen();
+        } else if (document.mozCancelFullScreen) {
+          await document.mozCancelFullScreen();
+        } else if (document.msExitFullscreen) {
+          await document.msExitFullscreen();
+        }
+      } catch (err) {
+        // Ignore exit fullscreen errors
+      }
+    }
+
+    function showResumeFullscreenModal() {
+      document.getElementById('fs-resume-modal').classList.remove('hidden');
+      document.getElementById('exam-screen').style.filter = 'blur(10px)';
+    }
+
+    document.getElementById('btn-resume-fullscreen').onclick = async () => {
+      await requestAppFullscreen();
+      document.getElementById('fs-resume-modal').classList.add('hidden');
+      document.getElementById('exam-screen').style.filter = 'none';
+    };
 
     async function initEngine(examId) {
       currentExamSet = EXAM_SETS[examId] || EXAM_SETS.quiz_m4_1;
@@ -362,6 +453,8 @@
           enterExamUI(st, false);
           if (st.phase === 'LOCKED') {
             showLockoutModal(st);
+          } else if (!getFullscreenElement()) {
+            showResumeFullscreenModal();
           }
           return true;
         }
@@ -443,7 +536,8 @@
     });
 
     // Fullscreen Consent Start
-    document.getElementById('btn-start-fullscreen').addEventListener('click', () => {
+    document.getElementById('btn-start-fullscreen').addEventListener('click', async () => {
+      await requestAppFullscreen();
       engine.startExam();
       enterExamUI(engine.getState(), true);
     });
@@ -454,8 +548,8 @@
       document.getElementById('exam-screen').classList.remove('hidden');
       document.getElementById('exam-screen').classList.add('flex');
 
-      if (requestFs && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
+      if (requestFs) {
+        requestAppFullscreen();
       }
 
       document.getElementById('header-subject').innerText = currentExamSet.subject;
@@ -641,19 +735,58 @@
           triggerViolation('พยายามแคปหน้าจอ (PrintScreen)');
         }
       });
+
+      // 1. Tab switch or window minimized to taskbar
       document.addEventListener('visibilitychange', () => {
-        if (isActivePhase() && document.hidden) triggerViolation('สลับแท็บ หรือย่อหน้าต่าง (Visibility Hidden)');
+        if (isActivePhase() && document.hidden) {
+          triggerViolation('สลับแท็บ หรือย่อหน้าต่าง (Visibility Hidden)');
+        }
       });
+
+      // 2. Window focus lost / switch application
       window.addEventListener('blur', () => {
-        if (isActivePhase()) triggerViolation('หน้าต่างหลุดโฟกัส / สลับโปรแกรม (Window Blur)');
+        if (isActivePhase()) {
+          triggerViolation('หน้าต่างหลุดโฟกัส / สลับโปรแกรม (Window Blur)');
+        }
       });
-      document.addEventListener('fullscreenchange', () => {
-        if (isActivePhase() && !document.fullscreenElement) triggerViolation('ออกจากโหมดเต็มหน้าจอ (Exit Fullscreen)');
+
+      // 3. Exit Fullscreen across all browser standards
+      ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach((evt) => {
+        document.addEventListener(evt, () => {
+          if (isActivePhase() && !getFullscreenElement()) {
+            triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Exit Fullscreen)');
+          }
+        });
       });
+
+      // 4. Window resized / restored down (กดย่อขนาดหน้าต่าง หรือแบ่งหน้าจอ)
+      window.addEventListener('resize', () => {
+        if (!isActivePhase()) return;
+        if (!getFullscreenElement()) {
+          triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อขนาดหน้าต่าง (Window Resized)');
+          return;
+        }
+        const widthDiff = screen.availWidth - window.innerWidth;
+        const heightDiff = screen.availHeight - window.innerHeight;
+        if (widthDiff > 60 || heightDiff > 100) {
+          triggerViolation('ย่อขนาดหน้าต่าง หรือแบ่งหน้าจอ (Window Resized / Split Screen)');
+        }
+      });
+
+      // 5. Periodic Watchdog (Heartbeat check every 500ms to guarantee no bypass)
+      clearInterval(guardInterval);
+      guardInterval = setInterval(() => {
+        if (!isActivePhase()) return;
+        if (!getFullscreenElement()) {
+          triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Fullscreen Lost)');
+        } else if (document.hidden) {
+          triggerViolation('สลับแท็บ หรือย่อหน้าต่าง (Visibility Hidden)');
+        }
+      }, 500);
     }
 
     function isActivePhase() {
-      return engine && engine.getState().phase === 'ACTIVE';
+      return !isSubmitting && engine && engine.getState().phase === 'ACTIVE';
     }
 
     function triggerViolation(reason) {
@@ -677,8 +810,9 @@
       if (res.ok) {
         document.getElementById('lockout-modal').classList.add('hidden');
         if (canvas) canvas.style.filter = 'none';
-        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-          document.documentElement.requestFullscreen().catch(() => {});
+        await requestAppFullscreen();
+        if (!getFullscreenElement()) {
+          showResumeFullscreenModal();
         }
       } else {
         document.getElementById('pin-error-msg').classList.remove('hidden');
@@ -815,12 +949,38 @@
       }
     }
 
-    // Submission
-    document.getElementById('btn-submit-exam').onclick = () => {
-      if (confirm('ยืนยันการส่งข้อสอบใช่หรือไม่?')) {
-        performSubmit();
-      }
+    // Submission Flow via Custom In-DOM Modal
+    const confirmModal = document.getElementById('confirm-submit-modal');
+    const btnSubmitExam = document.getElementById('btn-submit-exam');
+    const btnCancelModal = document.getElementById('btn-cancel-submit-modal');
+    const btnConfirmModal = document.getElementById('btn-confirm-submit-modal');
+
+    btnSubmitExam.onclick = () => {
+      const st = engine.getState();
+      let answeredCount = 0;
+      currentExamSet.questions.forEach((_, i) => {
+        const ans = st.answers[i];
+        if (ans && (ans.choiceId || (ans.textValue && ans.textValue.trim() !== ''))) {
+          answeredCount++;
+        }
+      });
+      const totalCount = currentExamSet.questions.length;
+      const unanswered = totalCount - answeredCount;
+
+      document.getElementById('confirm-modal-status').innerText = `ตอบแล้ว ${answeredCount} จากทั้งหมด ${totalCount} ข้อ`;
+      document.getElementById('confirm-modal-warning').classList.toggle('hidden', unanswered === 0);
+      confirmModal.classList.remove('hidden');
     };
+
+    btnCancelModal.onclick = () => {
+      confirmModal.classList.add('hidden');
+    };
+
+    btnConfirmModal.onclick = () => {
+      confirmModal.classList.add('hidden');
+      performSubmit();
+    };
+
     document.getElementById('btn-retry-submit').onclick = () => performSubmit();
     document.getElementById('btn-new-exam').onclick = () => {
       engine.clearSavedSession();
@@ -828,6 +988,11 @@
     };
 
     async function performSubmit() {
+      // 1. Immediately flag submitting to disable security violation triggers
+      isSubmitting = true;
+      clearInterval(timerInterval);
+      clearInterval(guardInterval);
+
       const st = engine.getState();
       captureCanvasPng(st.currentQIndex);
 
@@ -840,13 +1005,12 @@
         }
       }
 
-      clearInterval(timerInterval);
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      }
+      // Safely exit fullscreen without triggering exitFullscreen security listener
+      await exitAppFullscreen();
 
       document.getElementById('exam-screen').classList.add('hidden');
       document.getElementById('watermark-layer').classList.add('hidden');
+      document.getElementById('lockout-modal').classList.add('hidden');
       document.getElementById('result-screen').classList.remove('hidden');
 
       document.getElementById('result-title').innerText = 'กำลังส่งข้อมูลข้อสอบ...';
