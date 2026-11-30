@@ -1,0 +1,218 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createExamEngine, sha256Hex } from '../js/exam_engine.mjs';
+
+function createFakeStorage() {
+  const store = new Map();
+  return {
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    setItem(key, value) {
+      store.set(key, String(value));
+    },
+    removeItem(key) {
+      store.delete(key);
+    },
+    _dump() {
+      return store;
+    }
+  };
+}
+
+function createFakeTransport({ validExamPin = '1234', validPassword = 'pass' } = {}) {
+  const activeTokens = new Map();
+  const submissions = [];
+  let shouldFailNetwork = false;
+
+  return {
+    setNetworkFailure(flag) {
+      shouldFailNetwork = flag;
+    },
+    getSubmissionsLog() {
+      return submissions;
+    },
+    getActiveToken(studentId) {
+      return activeTokens.get(studentId);
+    },
+    async login({ studentId, password, examPin, studentName, classroom }) {
+      if (shouldFailNetwork) throw new Error('Network unavailable');
+      if (examPin !== validExamPin) {
+        return { ok: false, error: 'รหัสเข้าสอบ (Exam PIN) ไม่ถูกต้อง' };
+      }
+      if (password && password !== validPassword) {
+        return { ok: false, error: 'รหัสผ่านนักเรียนไม่ถูกต้อง' };
+      }
+      const token = `tok_${studentId}_${activeTokens.size + 1}_${Date.now()}`;
+      activeTokens.set(studentId, token);
+      return {
+        ok: true,
+        sessionToken: token,
+        student: { id: studentId, name: studentName || 'นักเรียนทดสอบ', classroom: classroom || 'ม.4/1' }
+      };
+    },
+    async submitExam(payload) {
+      if (shouldFailNetwork) throw new Error('Network unavailable');
+      const expectedToken = activeTokens.get(payload.student.id);
+      if (expectedToken && payload.sessionToken !== expectedToken) {
+        return { ok: false, code: 'SESSION_INVALIDATED', error: 'บัญชีนี้ถูกเข้าสู่ระบบจากเครื่องอื่นแล้ว (Single Active Session)' };
+      }
+      submissions.push(payload);
+      return { ok: true, driveUrl: 'https://drive.google.com/drive/folders/mock123' };
+    }
+  };
+}
+
+test('student logs in with valid credentials and exam PIN, enters AGREEMENT phase, and enforces Single Active Session', async () => {
+  const storage = createFakeStorage();
+  const transport = createFakeTransport({ validExamPin: '1234', validPassword: 'secret' });
+
+  const engine = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    masterPin: '9999',
+    storage,
+    transport
+  });
+
+  // Invalid PIN fails
+  const badRes = await engine.login({
+    studentId: '40125',
+    password: 'secret',
+    examPin: '0000',
+    studentName: 'สมชาย รักเรียน',
+    classroom: 'ม.4/1'
+  });
+  assert.equal(badRes.ok, false);
+  assert.equal(engine.getState().phase, 'LOGIN');
+
+  // Valid login succeeds
+  const okRes = await engine.login({
+    studentId: '40125',
+    password: 'secret',
+    examPin: '1234',
+    studentName: 'สมชาย รักเรียน',
+    classroom: 'ม.4/1'
+  });
+  assert.equal(okRes.ok, true);
+  const state = engine.getState();
+  assert.equal(state.phase, 'AGREEMENT');
+  assert.equal(state.student.id, '40125');
+  assert.ok(state.sessionToken);
+
+  // Second device logging in updates active token on server -> first device submission fails SESSION_INVALIDATED
+  const device2 = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    masterPin: '9999',
+    storage: createFakeStorage(),
+    transport
+  });
+  await device2.login({
+    studentId: '40125',
+    password: 'secret',
+    examPin: '1234',
+    studentName: 'สมชาย รักเรียน',
+    classroom: 'ม.4/1'
+  });
+
+  engine.startExam();
+  const subRes = await engine.submitExam({});
+  assert.equal(subRes.ok, false);
+  assert.equal(subRes.code, 'SESSION_INVALIDATED');
+});
+
+test('lockout persists across F5 reload, preserves answers & strokes, and unlocks only with valid Master PIN hash', async () => {
+  const storage = createFakeStorage();
+  const transport = createFakeTransport();
+  const pinHash = await sha256Hex('9999');
+
+  const engine = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    masterPinHash: pinHash,
+    storage,
+    transport,
+    nowProvider: () => new Date('2026-11-30T10:15:00+07:00')
+  });
+
+  await engine.login({ studentId: '40126', password: 'pass', examPin: '1234', studentName: 'มานี มีนา', classroom: 'ม.4/2' });
+  engine.startExam();
+
+  // Student selects MCQ answer and draws a stroke on question 2
+  engine.setCurrentQuestion(1);
+  engine.recordAnswer(1, { textValue: '2*sqrt(7) - sqrt(2)' });
+  engine.recordStrokes(1, [{ tool: 'pen', color: '#1e293b', width: 2.5, points: [{ x: 10, y: 10 }, { x: 50, y: 50 }] }]);
+
+  // Tick 10 seconds
+  for (let i = 0; i < 10; i++) engine.tickTimer();
+  assert.equal(engine.getState().remainingSeconds, 2990);
+
+  // Trigger window blur violation
+  const triggered = engine.handleViolation('สลับหน้าต่าง (Window Blur)');
+  assert.equal(triggered, true);
+  assert.equal(engine.getState().phase, 'LOCKED');
+  assert.equal(engine.getState().incidentLogs.length, 1);
+
+  // Simulate student hitting F5 (new engine instance restores from localStorage)
+  const reloadedEngine = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    masterPinHash: pinHash,
+    storage,
+    transport
+  });
+  const restored = reloadedEngine.restoreSession();
+  assert.equal(restored, true);
+
+  const rehydratedState = reloadedEngine.getState();
+  assert.equal(rehydratedState.phase, 'LOCKED', 'Must stay LOCKED after browser refresh');
+  assert.equal(rehydratedState.remainingSeconds, 2990);
+  assert.equal(rehydratedState.answers[1].textValue, '2*sqrt(7) - sqrt(2)');
+  assert.equal(rehydratedState.strokeHistory[1].length, 1);
+  assert.equal(rehydratedState.incidentLogs[0].question, 2);
+
+  // Wrong PIN fails
+  const badUnlock = await reloadedEngine.unlockWithPin('1111');
+  assert.equal(badUnlock.ok, false);
+  assert.equal(reloadedEngine.getState().phase, 'LOCKED');
+
+  // Correct PIN unlocks back to ACTIVE
+  const goodUnlock = await reloadedEngine.unlockWithPin('9999');
+  assert.equal(goodUnlock.ok, true);
+  assert.equal(reloadedEngine.getState().phase, 'ACTIVE');
+});
+
+test('handles offline network failure gracefully on submission and recovers on retry', async () => {
+  const storage = createFakeStorage();
+  const transport = createFakeTransport();
+
+  const engine = createExamEngine({
+    examId: 'midterm_m4',
+    durationSeconds: 3300,
+    masterPin: '9999',
+    storage,
+    transport
+  });
+
+  await engine.login({ studentId: '40127', password: 'pass', examPin: '1234', studentName: 'ปิติ', classroom: 'ม.4/1' });
+  engine.startExam();
+  engine.recordAnswer(0, { choiceId: 'ข' });
+
+  // Simulate school Wi-Fi drop during submit
+  transport.setNetworkFailure(true);
+  const failedSub = await engine.submitExam({ '1': 'data:image/png;base64,AAA' });
+  assert.equal(failedSub.ok, false);
+  assert.equal(failedSub.networkError, true);
+  assert.equal(engine.getState().pendingRetry, true);
+  assert.equal(engine.getState().phase, 'ACTIVE');
+
+  // Wi-Fi comes back -> retry submission succeeds
+  transport.setNetworkFailure(false);
+  const retrySub = await engine.submitExam({ '1': 'data:image/png;base64,AAA' });
+  assert.equal(retrySub.ok, true);
+  assert.equal(engine.getState().phase, 'SUBMITTED');
+  assert.equal(engine.getState().pendingRetry, false);
+  assert.equal(transport.getSubmissionsLog().length, 1);
+  assert.equal(transport.getSubmissionsLog()[0].answers[0].choiceId, 'ข');
+});

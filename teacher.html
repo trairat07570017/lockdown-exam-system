@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>พอร์ทัลครูผู้สอน: ตรวจข้อสอบปากกาแดงและคุมสอบ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Sarabun', sans-serif; }
+    h1, h2, h3, h4, .font-prompt { font-family: 'Prompt', sans-serif; }
+    canvas { touch-action: none; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- LOGIN GATE FOR TEACHER -->
+  <div id="teacher-login" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-8">
+      <div class="text-center mb-6">
+        <div class="w-14 h-14 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl">👩‍🏫</div>
+        <h1 class="text-xl font-bold text-slate-800">พอร์ทัลตรวจข้อสอบสำหรับครู</h1>
+        <p class="text-xs text-slate-500 mt-1">ตรวจวิธีทำด้วยปากกาแดงดิจิทัล & ตรวจสอบประวัติหลุดจอ</p>
+      </div>
+      <form id="teacher-pin-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">กรอกรหัส Master PIN ของครู:</label>
+          <input type="password" id="teacher-pin-input" required placeholder="รหัสทดสอบเริ่มต้น: 9999" class="w-full px-4 py-2.5 rounded-lg border border-slate-300 text-center font-mono tracking-widest text-lg">
+        </div>
+        <div id="teacher-login-err" class="hidden text-xs text-rose-600 bg-rose-50 p-2 rounded">❌ รหัสไม่ถูกต้อง</div>
+        <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shadow text-sm">
+          เข้าสู่ระบบตรวจข้อสอบ
+        </button>
+      </form>
+      <div class="mt-4 pt-3 border-t border-slate-100 text-center text-xs">
+        <a href="./index.html" class="text-slate-500 hover:text-blue-600">← กลับไปหน้าสอบของนักเรียน</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN TEACHER DASHBOARD -->
+  <div id="teacher-app" class="hidden flex-col h-screen overflow-hidden">
+    <!-- Top Header -->
+    <header class="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between shadow-sm">
+      <div class="flex items-center gap-4">
+        <h1 class="font-bold text-lg text-slate-800">👩‍🏫 ตรวจข้อสอบปากกาแดง (Digital Red Pen Grading)</h1>
+        <span id="teacher-conn-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold"></span>
+      </div>
+      <div class="flex items-center gap-3">
+        <select id="filter-exam-set" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-medium">
+          <option value="">ทุกชุดข้อสอบ</option>
+          <option value="quiz_m4_1">แบบทดสอบย่อย ม.4 (10 ข้อ อัตนัย)</option>
+          <option value="midterm_m4">ข้อสอบกลางภาค ม.4 (15 ปรนัย + 2 อัตนัย)</option>
+        </select>
+        <button id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรชข้อมูล</button>
+        <a href="./index.html" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">หน้าสอบ นร.</a>
+      </div>
+    </header>
+
+    <!-- Workspace Split -->
+    <div class="flex-1 flex overflow-hidden">
+      <!-- Left Sidebar: Student Submissions List -->
+      <aside class="w-80 bg-white border-r border-slate-200 flex flex-col overflow-hidden">
+        <div class="p-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-600 uppercase">รายชื่อผู้ส่งข้อสอบ (<span id="sub-count">0</span>)</span>
+        </div>
+        <div id="submissions-list" class="flex-1 overflow-y-auto divide-y divide-slate-100">
+          <!-- Populated dynamically -->
+        </div>
+      </aside>
+
+      <!-- Main Area: Selected Student Grading Workspace -->
+      <main id="grading-workspace" class="flex-1 overflow-y-auto p-6 bg-slate-100">
+        <div id="empty-selection" class="h-full flex flex-col items-center justify-center text-slate-400">
+          <div class="text-5xl mb-3">📝</div>
+          <p class="text-sm font-medium">เลือกรายชื่อนักเรียนทางซ้ายเพื่อเริ่มตรวจข้อสอบ</p>
+        </div>
+
+        <div id="student-detail-panel" class="hidden max-w-4xl mx-auto space-y-6">
+          <!-- Student Header & Incident Summary -->
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+            <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+              <div>
+                <h2 id="det-student-name" class="text-xl font-bold text-slate-800"></h2>
+                <p id="det-exam-meta" class="text-xs text-slate-500 mt-0.5"></p>
+              </div>
+              <div class="flex items-center gap-3">
+                <div class="text-right">
+                  <div class="text-xs text-slate-500">คะแนนปรนัย</div>
+                  <div id="det-mcq-score" class="font-bold text-blue-600 text-base">-</div>
+                </div>
+                <div class="h-8 w-px bg-slate-200"></div>
+                <div class="text-right">
+                  <div class="text-xs text-slate-500">คะแนนอัตนัย</div>
+                  <div id="det-con-score" class="font-bold text-purple-600 text-base">0</div>
+                </div>
+                <div class="h-8 w-px bg-slate-200"></div>
+                <div class="bg-emerald-50 border border-emerald-200 px-4 py-1.5 rounded-xl text-center">
+                  <div class="text-[10px] font-bold text-emerald-700 uppercase">คะแนนรวมสุทธิ</div>
+                  <div id="det-total-score" class="font-bold text-emerald-700 text-xl">0</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Security Incident Box -->
+            <div id="det-incident-box" class="rounded-xl p-3 text-xs border"></div>
+          </div>
+
+          <!-- Constructed Response Grading Cards -->
+          <div id="grading-questions-container" class="space-y-6"></div>
+
+          <!-- Overall Comment & Save -->
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">ข้อเสนอแนะภาพรวมจากครูผู้สอน:</label>
+              <textarea id="teacher-comment-input" rows="2" placeholder="เช่น แสดงวิธีทำขั้นตอนที่ 1–3 ชัดเจนดีมาก..." class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"></textarea>
+            </div>
+            <div class="flex items-center justify-between">
+              <span id="save-status-msg" class="text-xs font-semibold text-emerald-600"></span>
+              <button id="btn-save-grade" class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md text-sm">
+                💾 บันทึกคะแนนและภาพตรวจปากกาแดง
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module">
+    import { sha256Hex } from './js/exam_engine.mjs';
+    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs';
+    import { EXAM_SETS } from './js/exam_sets.mjs';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs';
+
+    const DEFAULT_MASTER_PIN = '9999';
+    const gasUrl = getSavedGasUrl();
+    const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
+
+    let submissions = [];
+    let selectedSub = null;
+    // Holds active Red Pen canvas editors per question index
+    let redPenEditors = {};
+    let currentRubricScores = {};
+
+    // Login Gate
+    document.getElementById('teacher-pin-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inputPin = document.getElementById('teacher-pin-input').value.trim();
+      const inputHash = await sha256Hex(inputPin);
+      const validHash = await sha256Hex(DEFAULT_MASTER_PIN);
+
+      if (inputHash === validHash) {
+        document.getElementById('teacher-login').classList.add('hidden');
+        document.getElementById('teacher-app').classList.remove('hidden');
+        document.getElementById('teacher-app').classList.add('flex');
+        initTeacherApp();
+      } else {
+        document.getElementById('teacher-login-err').classList.remove('hidden');
+      }
+    });
+
+    async function initTeacherApp() {
+      const badge = document.getElementById('teacher-conn-badge');
+      if (gasUrl) {
+        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700';
+        badge.innerText = '● เชื่อมต่อ Google Sheets/Drive จริง';
+      } else {
+        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700';
+        badge.innerText = '● โหมดทดสอบ Local';
+      }
+
+      document.getElementById('btn-refresh-subs').onclick = loadSubmissions;
+      document.getElementById('filter-exam-set').onchange = loadSubmissions;
+      document.getElementById('btn-save-grade').onclick = saveCurrentGrade;
+
+      await loadSubmissions();
+    }
+
+    async function loadSubmissions() {
+      const examFilter = document.getElementById('filter-exam-set').value || null;
+      const listEl = document.getElementById('submissions-list');
+      listEl.innerHTML = '<div class="p-4 text-xs text-slate-400 text-center">กำลังโหลดข้อมูล...</div>';
+
+      try {
+        const res = await transport.getSubmissions(examFilter);
+        submissions = res.submissions || [];
+        document.getElementById('sub-count').innerText = submissions.length;
+        renderSubmissionsList();
+      } catch (err) {
+        listEl.innerHTML = `<div class="p-4 text-xs text-rose-500 text-center">โหลดข้อมูลล้มเหลว: ${err.message}</div>`;
+      }
+    }
+
+    function renderSubmissionsList() {
+      const listEl = document.getElementById('submissions-list');
+      listEl.innerHTML = '';
+
+      if (submissions.length === 0) {
+        listEl.innerHTML = '<div class="p-6 text-xs text-slate-400 text-center">ยังไม่มีนักเรียนส่งข้อสอบ</div>';
+        return;
+      }
+
+      submissions.forEach((sub) => {
+        const incCount = sub.incidentCount !== undefined ? sub.incidentCount : (sub.incidentLogs || []).length;
+        const isSelected = selectedSub && selectedSub.submissionId === sub.submissionId;
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `w-full text-left p-3.5 transition-all hover:bg-slate-50 ${isSelected ? 'bg-indigo-50 border-l-4 border-indigo-600' : ''}`;
+        item.innerHTML = `
+          <div class="flex items-center justify-between mb-1">
+            <span class="font-bold text-sm text-slate-800">${sub.student.name}</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${sub.gradingStatus === 'GRADED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
+              ${sub.gradingStatus === 'GRADED' ? `ตรวจแล้ว (${sub.totalScore})` : 'รอตรวจ'}
+            </span>
+          </div>
+          <div class="flex items-center justify-between text-xs text-slate-500">
+            <span>${sub.student.id} • ${sub.student.classroom}</span>
+            <span class="${incCount > 0 ? 'text-rose-600 font-bold' : 'text-emerald-600'}">
+              ${incCount > 0 ? `⚠ หลุด ${incCount} ครั้ง` : '✓ ปกติ'}
+            </span>
+          </div>
+        `;
+        item.onclick = () => selectSubmission(sub);
+        listEl.appendChild(item);
+      });
+    }
+
+    function selectSubmission(sub) {
+      selectedSub = sub;
+      redPenEditors = {};
+      currentRubricScores = { ...(sub.rubricScores || {}) };
+      renderSubmissionsList();
+
+      document.getElementById('empty-selection').classList.add('hidden');
+      document.getElementById('student-detail-panel').classList.remove('hidden');
+      document.getElementById('save-status-msg').innerText = '';
+
+      const examSet = EXAM_SETS[sub.examId] || EXAM_SETS.quiz_m4_1;
+      document.getElementById('det-student-name').innerText = `${sub.student.name} (${sub.student.id} - ${sub.student.classroom})`;
+      document.getElementById('det-exam-meta').innerText = `ชุดข้อสอบ: ${examSet.title} • ส่งเมื่อ: ${new Date(sub.submittedAt).toLocaleString('th-TH')}`;
+      document.getElementById('teacher-comment-input').value = sub.teacherComment || '';
+
+      // Incident logs box
+      const incBox = document.getElementById('det-incident-box');
+      const incList = sub.incidentLogs || [];
+      const incCount = sub.incidentCount !== undefined ? sub.incidentCount : incList.length;
+      if (incCount > 0) {
+        const text = sub.incidentText || incList.map((i) => `[${i.time}] ข้อ ${i.question}: ${i.reason}`).join('<br>');
+        incBox.className = 'rounded-xl p-3 text-xs border bg-rose-50 border-rose-200 text-rose-800';
+        incBox.innerHTML = `<div class="font-bold mb-1">⚠ พบประวัติการออกจากหน้าจอสอบ ${incCount} ครั้ง:</div><div>${text}</div>`;
+      } else {
+        incBox.className = 'rounded-xl p-3 text-xs border bg-emerald-50 border-emerald-200 text-emerald-800';
+        incBox.innerHTML = '✓ <b>ประวัติดีเยี่ยม:</b> ไม่พบการสลับแท็บ ย่อจอ หรือหลุดโฟกัสระหว่างสอบ';
+      }
+
+      renderGradingQuestions(examSet, sub);
+      updateScoreSummary(examSet, sub);
+    }
+
+    function updateScoreSummary(examSet, sub) {
+      const calc = gradeExamSubmission(examSet, sub.answers, currentRubricScores);
+      document.getElementById('det-mcq-score').innerText = `${calc.mcqScore} / ${calc.mcqMax}`;
+      document.getElementById('det-con-score').innerText = `${calc.constructedScore} / ${calc.constructedMax}`;
+      document.getElementById('det-total-score').innerText = `${calc.totalScore} / ${calc.totalMax}`;
+    }
+
+    function renderGradingQuestions(examSet, sub) {
+      const container = document.getElementById('grading-questions-container');
+      container.innerHTML = '';
+
+      examSet.questions.forEach((q, idx) => {
+        const ans = (sub.answers || {})[idx] || {};
+        const studentImgUrl = (sub.annotatedImages && sub.annotatedImages[idx]) || (sub.canvasImages || {})[idx];
+
+        // Skip MCQ cards unless drawn, or show compact MCQ status card
+        if (q.type === 'mcq') {
+          const isCorrect = ans.choiceId === q.correctChoice;
+          const card = document.createElement('div');
+          card.className = 'bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between text-xs';
+          card.innerHTML = `
+            <div class="flex-1 pr-4">
+              <span class="font-bold text-slate-700 mr-2">ข้อ ${idx + 1} (ปรนัย):</span>
+              <span class="text-slate-600">ตอบ: <b>${ans.choiceId || '-'}</b> | เฉลย: <b>${q.correctChoice}</b></span>
+            </div>
+            <span class="px-2.5 py-1 rounded-full font-bold ${isCorrect ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
+              ${isCorrect ? `✓ ได้ ${q.points} คะแนน` : '✗ 0 คะแนน'}
+            </span>
+          `;
+          container.appendChild(card);
+          return;
+        }
+
+        // Constructed Response Card with Interactive Red Pen Canvas
+        const card = document.createElement('div');
+        card.className = 'bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden';
+
+        const headerHtml = `
+          <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span class="px-2.5 py-0.5 bg-purple-100 text-purple-800 text-xs font-bold rounded-full mr-2">ข้อ ${idx + 1} (เต็ม ${q.points} คะแนน)</span>
+              <span class="text-xs text-slate-600">คำตอบที่พิมพ์: <b class="text-slate-900 font-mono bg-white px-2 py-0.5 rounded border">${ans.textValue || '(ไม่ได้พิมพ์)'}</b></span>
+            </div>
+            <div class="flex items-center gap-1.5" id="rubric-bar-${idx}"></div>
+          </div>
+          <div class="px-5 py-3 border-b border-slate-100 text-sm text-slate-700 question-prompt-math">${q.promptHtml}</div>
+        `;
+
+        card.innerHTML = headerHtml;
+
+        // Interactive Red Pen Area
+        const canvasSection = document.createElement('div');
+        canvasSection.className = 'p-4 bg-slate-50';
+        canvasSection.innerHTML = `
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-rose-600">🖍 ปากกาแดงตรวจบนลายมือนักเรียน:</span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-color="#ef4444" class="rp-color-${idx} px-2 py-1 text-xs rounded bg-rose-600 text-white font-bold">แดง</button>
+              <button type="button" data-color="#16a34a" class="rp-color-${idx} px-2 py-1 text-xs rounded bg-emerald-600 text-white font-bold">เขียว</button>
+              <button type="button" id="rp-undo-${idx}" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
+              <button type="button" id="rp-clear-${idx}" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ล้างหมึกครู</button>
+            </div>
+          </div>
+          <div class="relative bg-white border border-slate-300 rounded-xl overflow-hidden h-[340px]">
+            ${studentImgUrl
+              ? `<img id="bg-img-${idx}" src="${studentImgUrl}" class="absolute inset-0 w-full h-full object-contain pointer-events-none select-none">`
+              : `<div class="absolute inset-0 flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`
+            }
+            <canvas id="red-pen-canvas-${idx}" class="absolute inset-0 w-full h-full cursor-crosshair"></canvas>
+          </div>
+        `;
+        card.appendChild(canvasSection);
+        container.appendChild(card);
+
+        // Rubric quick buttons (steps of 0.5 up to q.points)
+        const rubricBar = card.querySelector(`#rubric-bar-${idx}`);
+        const scoresList = [];
+        for (let s = 0; s <= q.points; s += 0.5) scoresList.push(s);
+
+        scoresList.forEach((val) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          const isCur = Number(currentRubricScores[idx]) === val;
+          b.className = `px-2.5 py-1 rounded text-xs font-bold border transition-all ${isCur ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`;
+          b.innerText = val;
+          b.onclick = () => {
+            currentRubricScores[idx] = val;
+            rubricBar.querySelectorAll('button').forEach((btn) => {
+              btn.className = 'px-2.5 py-1 rounded text-xs font-bold border bg-white text-slate-700 border-slate-300 hover:bg-slate-100';
+            });
+            b.className = 'px-2.5 py-1 rounded text-xs font-bold border bg-indigo-600 text-white border-indigo-600';
+            updateScoreSummary(examSet, sub);
+          };
+          rubricBar.appendChild(b);
+        });
+
+        // Init Red Pen Canvas
+        setupRedPenCanvas(idx);
+      });
+
+      if (window.renderMathInElement) {
+        renderMathInElement(container, {
+          delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
+          throwOnError: false
+        });
+      }
+    }
+
+    function setupRedPenCanvas(idx) {
+      const cvs = document.getElementById(`red-pen-canvas-${idx}`);
+      const ctx = cvs.getContext('2d');
+      const rect = cvs.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      cvs.width = Math.max(1, rect.width) * dpr;
+      cvs.height = Math.max(1, rect.height) * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      let penColor = '#ef4444';
+      let drawing = false;
+      const strokes = [];
+      let cur = null;
+
+      cvs.addEventListener('pointerdown', (e) => {
+        drawing = true;
+        cvs.setPointerCapture(e.pointerId);
+        const r = cvs.getBoundingClientRect();
+        const x = e.clientX - r.left;
+        const y = e.clientY - r.top;
+        cur = { color: penColor, points: [{ x, y }] };
+      });
+
+      cvs.addEventListener('pointermove', (e) => {
+        if (!drawing || !cur) return;
+        const r = cvs.getBoundingClientRect();
+        const x = e.clientX - r.left;
+        const y = e.clientY - r.top;
+        const prev = cur.points[cur.points.length - 1];
+        cur.points.push({ x, y });
+        ctx.beginPath();
+        ctx.strokeStyle = cur.color;
+        ctx.lineWidth = 3;
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      });
+
+      const endDraw = () => {
+        if (!drawing) return;
+        drawing = false;
+        if (cur && cur.points.length > 0) strokes.push(cur);
+        cur = null;
+      };
+      cvs.addEventListener('pointerup', endDraw);
+      cvs.addEventListener('pointercancel', endDraw);
+
+      document.querySelectorAll(`.rp-color-${idx}`).forEach((btn) => {
+        btn.onclick = () => { penColor = btn.dataset.color; };
+      });
+
+      document.getElementById(`rp-undo-${idx}`).onclick = () => {
+        strokes.pop();
+        redraw();
+      };
+      document.getElementById(`rp-clear-${idx}`).onclick = () => {
+        strokes.length = 0;
+        redraw();
+      };
+
+      function redraw() {
+        const r = cvs.parentElement.getBoundingClientRect();
+        ctx.clearRect(0, 0, r.width, r.height);
+        strokes.forEach((s) => {
+          for (let i = 1; i < s.points.length; i++) {
+            ctx.beginPath();
+            ctx.strokeStyle = s.color;
+            ctx.lineWidth = 3;
+            ctx.moveTo(s.points[i - 1].x, s.points[i - 1].y);
+            ctx.lineTo(s.points[i].x, s.points[i].y);
+            ctx.stroke();
+          }
+        });
+      }
+
+      // Flatten student image + red pen ink into composite PNG
+      redPenEditors[idx] = {
+        hasInk: () => strokes.length > 0,
+        exportCompositePng: () => {
+          const out = document.createElement('canvas');
+          out.width = cvs.width;
+          out.height = cvs.height;
+          const octx = out.getContext('2d');
+          octx.fillStyle = '#ffffff';
+          octx.fillRect(0, 0, out.width, out.height);
+          const bgImg = document.getElementById(`bg-img-${idx}`);
+          if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+            // Draw fitted student image
+            const scale = Math.min(out.width / bgImg.naturalWidth, out.height / bgImg.naturalHeight);
+            const dw = bgImg.naturalWidth * scale;
+            const dh = bgImg.naturalHeight * scale;
+            octx.drawImage(bgImg, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh);
+          }
+          octx.drawImage(cvs, 0, 0);
+          return out.toDataURL('image/png');
+        }
+      };
+    }
+
+    async function saveCurrentGrade() {
+      if (!selectedSub) return;
+      const btn = document.getElementById('btn-save-grade');
+      const statusMsg = document.getElementById('save-status-msg');
+      btn.disabled = true;
+      btn.innerText = 'กำลังบันทึก...';
+      statusMsg.innerText = '';
+
+      try {
+        const annotatedImages = {};
+        for (const qIdx in redPenEditors) {
+          if (redPenEditors[qIdx].hasInk()) {
+            annotatedImages[qIdx] = redPenEditors[qIdx].exportCompositePng();
+          }
+        }
+
+        const res = await transport.saveGrade({
+          submissionId: selectedSub.submissionId,
+          examId: selectedSub.examId,
+          rubricScores: currentRubricScores,
+          teacherComment: document.getElementById('teacher-comment-input').value,
+          annotatedImages
+        });
+
+        if (res.ok) {
+          statusMsg.innerText = '✓ บันทึกผลตรวจและภาพปากกาแดงเรียบร้อยแล้ว!';
+          await loadSubmissions();
+        } else {
+          alert('บันทึกไม่สำเร็จ: ' + (res.error || 'Unknown error'));
+        }
+      } catch (err) {
+        alert('เกิดข้อผิดพลาด: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '💾 บันทึกคะแนนและภาพตรวจปากกาแดง';
+      }
+    }
+  </script>
+</body>
+</html>
