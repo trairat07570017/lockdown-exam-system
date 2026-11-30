@@ -382,6 +382,7 @@
     let currentStroke = null;
     let renderedPngCache = {};
     let isSubmitting = false;
+    let securityAttached = false;
 
     // Cross-browser Fullscreen Helpers
     function getFullscreenElement() {
@@ -711,7 +712,6 @@
     }
 
     // Security Listeners
-    let securityAttached = false;
     function attachSecurityListeners() {
       if (securityAttached) return;
       securityAttached = true;
