@@ -93,3 +93,55 @@ test('live GAS mode sends POST JSON with text/plain header to avoid CORS preflig
   assert.equal(verifyCall.action, 'verifyTeacherPin');
   assert.equal(verifyCall.pin, '9999');
 });
+
+test('session management: studentLogout, checkSession, forceLogoutStudent, and getRosterStatus', async () => {
+  const storage = createFakeStorage();
+  const transport = createGasTransport({ examSets: EXAM_SETS, storage });
+
+  // Student logs in
+  const loginRes = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234',
+    studentName: 'สมชาย รักเรียน',
+    classroom: 'ม.4/1'
+  });
+  assert.equal(loginRes.ok, true);
+
+  // Check session is valid
+  const check1 = await transport.checkSession({ studentId: '40125', sessionToken: loginRes.sessionToken });
+  assert.equal(check1.ok, true);
+  assert.equal(check1.active, true);
+
+  // Roster status shows student is online
+  const roster1 = await transport.getRosterStatus('9999');
+  assert.equal(roster1.ok, true);
+  const student = roster1.students.find((s) => s.studentId === '40125');
+  assert.equal(student.isOnline, true);
+
+  // Teacher forces logout
+  const forceRes = await transport.forceLogoutStudent({ studentId: '40125', teacherPin: '9999' });
+  assert.equal(forceRes.ok, true);
+
+  // Next checkSession detects force logout
+  const check2 = await transport.checkSession({ studentId: '40125', sessionToken: loginRes.sessionToken });
+  assert.equal(check2.ok, false);
+  assert.equal(check2.code, 'FORCE_LOGOUT');
+
+  // Student logs in again
+  const loginRes2 = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234'
+  });
+  assert.equal(loginRes2.ok, true);
+
+  // Student logs out voluntarily
+  const logoutRes = await transport.studentLogout({ studentId: '40125', sessionToken: loginRes2.sessionToken });
+  assert.equal(logoutRes.ok, true);
+
+  // Next checkSession fails
+  const check3 = await transport.checkSession({ studentId: '40125', sessionToken: loginRes2.sessionToken });
+  assert.equal(check3.ok, false);
+  assert.equal(check3.code, 'FORCE_LOGOUT');
+});

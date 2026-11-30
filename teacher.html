@@ -56,6 +56,9 @@
           <option value="midterm_m4">ข้อสอบกลางภาค ม.4 (15 ปรนัย + 2 อัตนัย)</option>
         </select>
         <button id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรชข้อมูล</button>
+        <button id="btn-open-session-modal" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold rounded-lg flex items-center gap-1.5">
+          <span>👥</span> คุมเซสชัน & สั่งล็อกเอาต์
+        </button>
         <button id="btn-reset-session-tool" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg">🔓 ปลดล็อก Session</button>
         <a href="./index.html" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">หน้าสอบ นร.</a>
       </div>
@@ -131,6 +134,48 @@
     </div>
   </div>
 
+  <!-- Modal: Session Management & Remote Force Logout -->
+  <div id="session-monitor-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full p-6 flex flex-col max-h-[85vh]">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <div>
+          <h3 class="font-bold text-base text-slate-800 flex items-center gap-2">
+            <span>👥</span> คุมเซสชันนักเรียน & สั่งล็อกเอาต์ทางไกล
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">ตรวจสอบสถานะการเข้าสอบ และสั่งบังคับล็อกเอาต์ (Force Logout) สำหรับนักเรียนที่ติดค้างในระบบ</p>
+        </div>
+        <button id="btn-close-session-modal" class="text-slate-400 hover:text-slate-600 text-lg font-bold p-1">✕</button>
+      </div>
+      
+      <div class="flex items-center justify-between mb-3 text-xs">
+        <span class="text-slate-600 font-medium">รายชื่อนักเรียนจาก Google Sheets:</span>
+        <button id="btn-refresh-roster-sessions" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded font-medium transition-colors">↻ รีเฟรชสถานะ</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold sticky top-0">
+            <tr>
+              <th class="p-2.5">รหัส นร.</th>
+              <th class="p-2.5">ชื่อ - นามสกุล</th>
+              <th class="p-2.5">ห้อง/เลขที่</th>
+              <th class="p-2.5">สถานะ</th>
+              <th class="p-2.5 text-right">การจัดการ</th>
+            </tr>
+          </thead>
+          <tbody id="session-monitor-tbody" class="divide-y divide-slate-100">
+            <tr><td colspan="5" class="p-4 text-center text-slate-400">กำลังโหลด...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+        <span>💡 เมื่อสั่งล็อกเอาต์ นักเรียนจะถูกเด้งออกจากหน้าสอบทันที (ภายใน 25 วินาที)</span>
+        <button id="btn-close-session-modal-footer" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-lg">ปิดหน้าต่าง</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module">
     import { sha256Hex } from './js/exam_engine.mjs';
     import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs';
@@ -192,6 +237,17 @@
       document.getElementById('btn-refresh-subs').onclick = loadSubmissions;
       document.getElementById('filter-exam-set').onchange = loadSubmissions;
       document.getElementById('btn-save-grade').onclick = saveCurrentGrade;
+
+      // Session monitor & force logout modal
+      const sessionModal = document.getElementById('session-monitor-modal');
+      document.getElementById('btn-open-session-modal').onclick = () => {
+        sessionModal.classList.remove('hidden');
+        loadRosterSessions();
+      };
+      document.getElementById('btn-close-session-modal').onclick = () => sessionModal.classList.add('hidden');
+      document.getElementById('btn-close-session-modal-footer').onclick = () => sessionModal.classList.add('hidden');
+      document.getElementById('btn-refresh-roster-sessions').onclick = loadRosterSessions;
+
       document.getElementById('btn-reset-session-tool').onclick = async () => {
         const stdId = prompt('กรอกรหัสประจำตัวนักเรียนที่ต้องการปลดล็อก Session (เพื่อให้เข้าสอบจากเครื่องใหม่ได้):');
         if (!stdId || !stdId.trim()) return;
@@ -204,6 +260,85 @@
       };
 
       await loadSubmissions();
+    }
+
+    async function loadRosterSessions() {
+      const tbody = document.getElementById('session-monitor-tbody');
+      tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">กำลังโหลดรายชื่อนักเรียนและสถานะเซสชัน...</td></tr>';
+      try {
+        const res = await transport.getRosterStatus(currentTeacherPin);
+        if (!res.ok || !res.students) {
+          tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">โหลดข้อมูลล้มเหลว: ${res.error || 'ไม่สามารถดึงข้อมูลได้'}</td></tr>`;
+          return;
+        }
+        if (res.students.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">ไม่มีข้อมูลนักเรียนในชีตรายชื่อ</td></tr>';
+          return;
+        }
+        tbody.innerHTML = '';
+        res.students.forEach((st) => {
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-50 transition-colors';
+          let statusBadge = '';
+          if (st.isOnline || st.status === 'กำลังสอบอยู่') {
+            statusBadge = '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 text-[11px]"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> กำลังสอบอยู่</span>';
+          } else if (st.status === 'ส่งข้อสอบแล้ว') {
+            statusBadge = '<span class="px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700 text-[11px]">✓ ส่งข้อสอบแล้ว</span>';
+          } else {
+            statusBadge = '<span class="px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-500 text-[11px]">⚪ ยังไม่เข้าสอบ</span>';
+          }
+
+          let actionBtn = '';
+          if (st.isOnline || st.status === 'กำลังสอบอยู่') {
+            actionBtn = `<button class="btn-force-logout px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-medium shadow-sm transition-colors text-xs" data-id="${st.studentId}" data-name="${st.name}">🔴 สั่งล็อกเอาต์</button>`;
+          } else {
+            actionBtn = `<button class="btn-reset-single px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded font-medium transition-colors text-xs" data-id="${st.studentId}">🔓 ล้างเซสชัน</button>`;
+          }
+
+          tr.innerHTML = `
+            <td class="p-2.5 font-mono font-bold text-slate-700">${st.studentId}</td>
+            <td class="p-2.5 font-semibold text-slate-800">${st.name}</td>
+            <td class="p-2.5 text-slate-500">${st.classroom}</td>
+            <td class="p-2.5">${statusBadge}</td>
+            <td class="p-2.5 text-right space-x-1">${actionBtn}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+        tbody.querySelectorAll('.btn-force-logout').forEach((btn) => {
+          btn.onclick = async () => {
+            const sid = btn.getAttribute('data-id');
+            const sname = btn.getAttribute('data-name');
+            if (!confirm(`คุณต้องการสั่งล็อกเอาต์ (Force Logout) นักเรียน "${sname}" (รหัส ${sid}) ใช่หรือไม่?\n\nนักเรียนจะถูกเตะออกจากหน้าทำข้อสอบทันที`)) return;
+            btn.disabled = true;
+            btn.innerText = 'กำลังส่งคำสั่ง...';
+            try {
+              const r = await transport.forceLogoutStudent({ studentId: sid, teacherPin: currentTeacherPin });
+              alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+            } catch (err) {
+              alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+            }
+            await loadRosterSessions();
+          };
+        });
+
+        tbody.querySelectorAll('.btn-reset-single').forEach((btn) => {
+          btn.onclick = async () => {
+            const sid = btn.getAttribute('data-id');
+            btn.disabled = true;
+            btn.innerText = 'กำลังล้าง...';
+            try {
+              const r = await transport.resetStudentSession(sid, currentTeacherPin);
+              alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+            } catch (err) {
+              alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+            }
+            await loadRosterSessions();
+          };
+        });
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">เกิดข้อผิดพลาด: ${err.message}</td></tr>`;
+      }
     }
 
     async function loadSubmissions() {

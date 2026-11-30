@@ -87,6 +87,10 @@ function doPost(e) {
     const action = data.action || "submitExam";
 
     if (action === "login") return handleLogin(data);
+    if (action === "studentLogout") return handleStudentLogout(data);
+    if (action === "checkSession") return handleCheckSession(data);
+    if (action === "forceLogoutStudent") return handleForceLogoutStudent(data);
+    if (action === "getRosterStatus") return handleGetRosterStatus(data);
     if (action === "submitExam") return handleSubmitExam(data);
     if (action === "verifyTeacherPin") return handleVerifyTeacherPin(data);
     if (action === "resetStudentSession") return handleResetStudentSession(data);
@@ -152,6 +156,112 @@ function handleResetStudentSession(data) {
     }
   }
   return jsonResponse({ ok: false, error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน" });
+}
+
+function handleStudentLogout(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!rosterSheet) return jsonResponse({ ok: true });
+
+  const studentId = String(data.studentId || "").trim();
+  const sessionToken = String(data.sessionToken || "").trim();
+  const rRows = rosterSheet.getDataRange().getValues();
+  for (let i = 1; i < rRows.length; i++) {
+    if (String(rRows[i][0]).trim() === studentId) {
+      const activeToken = String(rRows[i][4] || "").trim();
+      // ล้าง token เฉพาะเมื่อเป็นเซสชันที่ตรงกัน เพื่อป้องกันการเขียนทับ
+      if (!sessionToken || activeToken === sessionToken) {
+        rosterSheet.getRange(i + 1, 5).setValue("");
+      }
+      break;
+    }
+  }
+  return jsonResponse({ ok: true, message: "ออกจากระบบเรียบร้อยแล้ว" });
+}
+
+function handleCheckSession(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!rosterSheet) return jsonResponse({ ok: true, active: true });
+
+  const studentId = String(data.studentId || "").trim();
+  const sessionToken = String(data.sessionToken || "").trim();
+  const rRows = rosterSheet.getDataRange().getValues();
+  for (let i = 1; i < rRows.length; i++) {
+    if (String(rRows[i][0]).trim() === studentId) {
+      const activeToken = String(rRows[i][4] || "").trim();
+      if (!activeToken || activeToken === "LOGGED_OUT" || activeToken !== sessionToken) {
+        return jsonResponse({
+          ok: false,
+          code: "FORCE_LOGOUT",
+          error: "เซสชันของคุณสิ้นสุดลงแล้ว หรือครูผู้คุมสอบได้สั่งให้ออกจากระบบ"
+        });
+      }
+      return jsonResponse({ ok: true, active: true });
+    }
+  }
+  return jsonResponse({ ok: true, active: true });
+}
+
+function handleForceLogoutStudent(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const expectedPin = getMasterPinFromSheet(cfgSheet);
+  const teacherPin = String(data.teacherPin || "").trim();
+  if (!teacherPin || teacherPin !== expectedPin) {
+    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
+  }
+
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
+
+  const studentId = String(data.studentId || "").trim();
+  const rRows = rosterSheet.getDataRange().getValues();
+  for (let i = 1; i < rRows.length; i++) {
+    if (String(rRows[i][0]).trim() === studentId) {
+      rosterSheet.getRange(i + 1, 5).setValue(""); // ล้าง token ให้ว่างเพื่อเตะนักเรียนออกจากระบบ
+      return jsonResponse({ ok: true, message: `สั่งให้ออกจากระบบ (Force Logout) นักเรียนรหัส ${studentId} เรียบร้อยแล้ว` });
+    }
+  }
+  return jsonResponse({ ok: false, error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน" });
+}
+
+function handleGetRosterStatus(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const expectedPin = getMasterPinFromSheet(cfgSheet);
+  const teacherPin = String(data.teacherPin || "").trim();
+  if (!teacherPin || teacherPin !== expectedPin) {
+    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
+  }
+
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!rosterSheet) return jsonResponse({ ok: true, students: [] });
+
+  const rRows = rosterSheet.getDataRange().getValues();
+  const list = [];
+  for (let i = 1; i < rRows.length; i++) {
+    const sId = String(rRows[i][0] || "").trim();
+    if (!sId) continue;
+    const token = String(rRows[i][4] || "").trim();
+    let status = "ยังไม่เข้าสอบ";
+    let isOnline = false;
+    if (token === "SUBMITTED") {
+      status = "ส่งข้อสอบแล้ว";
+    } else if (token.indexOf("tok_") === 0) {
+      status = "กำลังสอบอยู่";
+      isOnline = true;
+    }
+
+    list.push({
+      studentId: sId,
+      name: String(rRows[i][1] || ""),
+      classroom: String(rRows[i][2] || ""),
+      status: status,
+      isOnline: isOnline
+    });
+  }
+  return jsonResponse({ ok: true, students: list });
 }
 
 function handleLogin(data) {

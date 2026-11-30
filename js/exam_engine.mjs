@@ -236,6 +236,21 @@ export function createExamEngine({
     }
   }
 
+  async function logout() {
+    try {
+      if (state.student.id && state.sessionToken && transport.studentLogout) {
+        await transport.studentLogout({
+          studentId: state.student.id,
+          sessionToken: state.sessionToken
+        });
+      }
+    } catch (e) {
+      // Ignore network error during logout
+    }
+    clearSavedSession();
+    return { ok: true };
+  }
+
   function clearSavedSession() {
     if (state.student.id) {
       storage.removeItem(storageKey(state.student.id));
@@ -250,6 +265,7 @@ export function createExamEngine({
 
   return {
     login,
+    logout,
     restoreSession,
     startExam,
     handleViolation,
