@@ -182,6 +182,51 @@ export function createGasTransport({
       return { ok: true, message: 'Demo mode verified' };
     },
 
+    async studentLogout({ studentId, sessionToken }) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'studentLogout', studentId, sessionToken });
+      }
+      const tokens = loadDemoTokens();
+      delete tokens[studentId];
+      saveDemoTokens(tokens);
+      return { ok: true, message: 'ออกจากระบบเรียบร้อยแล้ว' };
+    },
+
+    async checkSession({ studentId, sessionToken }) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'checkSession', studentId, sessionToken });
+      }
+      const tokens = loadDemoTokens();
+      if (!tokens[studentId] || tokens[studentId] !== sessionToken) {
+        return { ok: false, code: 'FORCE_LOGOUT', error: 'เซสชันสิ้นสุดลงแล้ว' };
+      }
+      return { ok: true, active: true };
+    },
+
+    async forceLogoutStudent({ studentId, teacherPin = '' }) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'forceLogoutStudent', studentId, teacherPin });
+      }
+      const tokens = loadDemoTokens();
+      delete tokens[studentId];
+      saveDemoTokens(tokens);
+      return { ok: true, message: `สั่งให้ออกจากระบบนักเรียนรหัส ${studentId} สำเร็จ` };
+    },
+
+    async getRosterStatus(teacherPin = '') {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'getRosterStatus', teacherPin });
+      }
+      const tokens = loadDemoTokens();
+      return {
+        ok: true,
+        students: [
+          { studentId: '40125', name: 'สมชาย รักเรียน', classroom: 'ม.4/1 เลขที่ 1', status: tokens['40125'] ? 'กำลังสอบอยู่' : 'ยังไม่เข้าสอบ', isOnline: Boolean(tokens['40125']) },
+          { studentId: '40126', name: 'มานี มีนา', classroom: 'ม.4/1 เลขที่ 2', status: tokens['40126'] ? 'กำลังสอบอยู่' : 'ยังไม่เข้าสอบ', isOnline: Boolean(tokens['40126']) }
+        ]
+      };
+    },
+
     async resetStudentSession(studentId, teacherPin = '') {
       if (gasUrl && fetcher) {
         return await postToGas({ action: 'resetStudentSession', studentId, teacherPin });
