@@ -383,6 +383,36 @@
     let renderedPngCache = {};
     let isSubmitting = false;
     let securityAttached = false;
+    let hasEnteredFullscreen = false;
+
+    // Mobile / Tablet Detection
+    function isMobileOrTablet() {
+      const ua = navigator.userAgent || '';
+      const mobileRegex = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|mobile|CriOS/i;
+      const isTouch = Boolean(navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
+      return mobileRegex.test(ua) || (isTouch && window.innerWidth <= 1024);
+    }
+
+    // Check if Fullscreen API is genuinely supported on DOM elements
+    function isFullscreenSupported() {
+      const isIPhone = /iPhone|iPod/i.test(navigator.userAgent || '');
+      if (isIPhone) return false;
+      const docEl = document.documentElement;
+      return Boolean(
+        document.fullscreenEnabled ||
+        document.webkitFullscreenEnabled ||
+        (docEl && (docEl.requestFullscreen || docEl.webkitRequestFullscreen))
+      );
+    }
+
+    // Determine if Fullscreen should be actively enforced
+    function shouldEnforceFullscreen() {
+      if (!isFullscreenSupported()) return false;
+      if (isMobileOrTablet()) {
+        return hasEnteredFullscreen;
+      }
+      return true;
+    }
 
     // Cross-browser Fullscreen Helpers
     function getFullscreenElement() {
@@ -393,6 +423,7 @@
     }
 
     async function requestAppFullscreen() {
+      if (!isFullscreenSupported()) return;
       const docEl = document.documentElement;
       try {
         if (docEl.requestFullscreen) {
@@ -403,6 +434,9 @@
           await docEl.mozRequestFullScreen();
         } else if (docEl.msRequestFullscreen) {
           await docEl.msRequestFullscreen();
+        }
+        if (getFullscreenElement()) {
+          hasEnteredFullscreen = true;
         }
       } catch (err) {
         console.warn('Fullscreen request rejected or not supported:', err);
@@ -426,12 +460,16 @@
     }
 
     function showResumeFullscreenModal() {
+      if (!shouldEnforceFullscreen()) return;
       document.getElementById('fs-resume-modal').classList.remove('hidden');
       document.getElementById('exam-screen').style.filter = 'blur(10px)';
     }
 
     document.getElementById('btn-resume-fullscreen').onclick = async () => {
       await requestAppFullscreen();
+      if (getFullscreenElement()) {
+        hasEnteredFullscreen = true;
+      }
       document.getElementById('fs-resume-modal').classList.add('hidden');
       document.getElementById('exam-screen').style.filter = 'none';
     };
@@ -454,7 +492,7 @@
           enterExamUI(st, false);
           if (st.phase === 'LOCKED') {
             showLockoutModal(st);
-          } else if (!getFullscreenElement()) {
+          } else if (shouldEnforceFullscreen() && !getFullscreenElement()) {
             showResumeFullscreenModal();
           }
           return true;
@@ -539,6 +577,9 @@
     // Fullscreen Consent Start
     document.getElementById('btn-start-fullscreen').addEventListener('click', async () => {
       await requestAppFullscreen();
+      if (getFullscreenElement()) {
+        hasEnteredFullscreen = true;
+      }
       engine.startExam();
       enterExamUI(engine.getState(), true);
     });
@@ -549,8 +590,12 @@
       document.getElementById('exam-screen').classList.remove('hidden');
       document.getElementById('exam-screen').classList.add('flex');
 
-      if (requestFs) {
-        requestAppFullscreen();
+      if (requestFs && !hasEnteredFullscreen) {
+        requestAppFullscreen().then(() => {
+          if (getFullscreenElement()) {
+            hasEnteredFullscreen = true;
+          }
+        });
       }
 
       document.getElementById('header-subject').innerText = currentExamSet.subject;
@@ -736,7 +781,7 @@
         }
       });
 
-      // 1. Tab switch or window minimized to taskbar
+      // 1. Tab switch or window minimized to taskbar (Universal: mobile & desktop)
       document.addEventListener('visibilitychange', () => {
         if (isActivePhase() && document.hidden) {
           triggerViolation('สลับแท็บ หรือย่อหน้าต่าง (Visibility Hidden)');
@@ -745,15 +790,20 @@
 
       // 2. Window focus lost / switch application
       window.addEventListener('blur', () => {
-        if (isActivePhase()) {
-          triggerViolation('หน้าต่างหลุดโฟกัส / สลับโปรแกรม (Window Blur)');
+        if (!isActivePhase()) return;
+        if (isMobileOrTablet() && !document.hidden) {
+          // On mobile devices, virtual keyboard popup and input focus trigger window.blur
+          return;
         }
+        triggerViolation('หน้าต่างหลุดโฟกัส / สลับโปรแกรม (Window Blur)');
       });
 
       // 3. Exit Fullscreen across all browser standards
       ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach((evt) => {
         document.addEventListener(evt, () => {
-          if (isActivePhase() && !getFullscreenElement()) {
+          if (getFullscreenElement()) {
+            hasEnteredFullscreen = true;
+          } else if (isActivePhase() && shouldEnforceFullscreen()) {
             triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Exit Fullscreen)');
           }
         });
@@ -762,7 +812,19 @@
       // 4. Window resized / restored down (กดย่อขนาดหน้าต่าง หรือแบ่งหน้าจอ)
       window.addEventListener('resize', () => {
         if (!isActivePhase()) return;
-        if (!getFullscreenElement()) {
+
+        if (isMobileOrTablet()) {
+          // On mobile, height changes naturally occur with virtual keyboard or URL bar toggle.
+          // Detect severe split-screen (e.g., width squeezed under 65% of screen's narrow dimension).
+          const minScreenDim = Math.min(screen.width || window.innerWidth, screen.height || window.innerHeight);
+          if (window.innerWidth < minScreenDim * 0.65) {
+            triggerViolation('ตรวจพบการแบ่งหน้าจอ (Mobile Split Screen)');
+          }
+          return;
+        }
+
+        // Desktop checks:
+        if (isFullscreenSupported() && !getFullscreenElement()) {
           triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อขนาดหน้าต่าง (Window Resized)');
           return;
         }
@@ -777,10 +839,16 @@
       clearInterval(guardInterval);
       guardInterval = setInterval(() => {
         if (!isActivePhase()) return;
-        if (!getFullscreenElement()) {
-          triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Fullscreen Lost)');
-        } else if (document.hidden) {
+
+        // Check 1: Switching tabs or minimizing (Universal for mobile & desktop)
+        if (document.hidden) {
           triggerViolation('สลับแท็บ หรือย่อหน้าต่าง (Visibility Hidden)');
+          return;
+        }
+
+        // Check 2: Fullscreen lost (Enforced on desktop, and mobile if supported & initiated)
+        if (shouldEnforceFullscreen() && !getFullscreenElement()) {
+          triggerViolation('ออกจากโหมดเต็มหน้าจอ หรือกดย่อจอ (Fullscreen Lost)');
         }
       }, 500);
     }
@@ -811,7 +879,9 @@
         document.getElementById('lockout-modal').classList.add('hidden');
         if (canvas) canvas.style.filter = 'none';
         await requestAppFullscreen();
-        if (!getFullscreenElement()) {
+        if (getFullscreenElement()) {
+          hasEnteredFullscreen = true;
+        } else if (shouldEnforceFullscreen()) {
           showResumeFullscreenModal();
         }
       } else {
