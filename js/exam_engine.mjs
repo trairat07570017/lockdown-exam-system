@@ -1,0 +1,263 @@
+/**
+ * Core Exam Engine Module (Deep Module)
+ * Manages authentication, single active session, lockdown state machine,
+ * offline localStorage persistence, timer, answers, canvas strokes, and submission.
+ */
+
+const STORAGE_PREFIX = 'lockdown_exam_state_';
+
+export function createExamEngine({
+  examId = 'default_exam',
+  durationSeconds = 3000,
+  masterPin = '9999',
+  masterPinHash = null,
+  storage,
+  transport,
+  nowProvider = () => new Date()
+}) {
+  if (!storage || !transport) {
+    throw new Error('ExamEngine requires storage and transport adapters');
+  }
+
+  let state = createInitialState(examId, durationSeconds);
+
+  function createInitialState(id, duration) {
+    return {
+      examId: id,
+      sessionToken: null,
+      phase: 'LOGIN', // LOGIN | AGREEMENT | ACTIVE | LOCKED | SUBMITTING | SUBMITTED
+      student: { id: '', name: '', classroom: '' },
+      remainingSeconds: duration,
+      currentQIndex: 0,
+      answers: {},
+      strokeHistory: {},
+      incidentLogs: [],
+      lastViolationReason: null,
+      lastViolationTime: null,
+      submissionReceipt: null,
+      pendingRetry: false,
+      lastSavedAt: null
+    };
+  }
+
+  function storageKey(studentId) {
+    return `${STORAGE_PREFIX}${examId}_${studentId}`;
+  }
+
+  function activeStudentKey() {
+    return `${STORAGE_PREFIX}active_student_${examId}`;
+  }
+
+  function persist() {
+    if (!state.student.id) return;
+    state.lastSavedAt = nowProvider().getTime();
+    storage.setItem(storageKey(state.student.id), JSON.stringify(state));
+    storage.setItem(activeStudentKey(), state.student.id);
+  }
+
+  function restoreSession(studentIdOverride = null) {
+    const targetId = studentIdOverride || storage.getItem(activeStudentKey());
+    if (!targetId) return false;
+    const raw = storage.getItem(storageKey(targetId));
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.examId === examId && parsed.phase !== 'LOGIN') {
+        state = { ...createInitialState(examId, durationSeconds), ...parsed };
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  async function login({ studentId, password, examPin, studentName, classroom }) {
+    const cleanId = (studentId || '').trim();
+    if (!cleanId) {
+      return { ok: false, error: 'กรุณากรอกรหัสประจำตัวนักเรียน' };
+    }
+    const res = await transport.login({
+      examId,
+      studentId: cleanId,
+      password: (password || '').trim(),
+      examPin: (examPin || '').trim(),
+      studentName: (studentName || '').trim(),
+      classroom: (classroom || '').trim()
+    });
+
+    if (!res.ok) {
+      return res;
+    }
+
+    // Check if there is an existing saved local session for this student
+    const existingRaw = storage.getItem(storageKey(cleanId));
+    if (existingRaw) {
+      try {
+        const prev = JSON.parse(existingRaw);
+        if (prev && prev.examId === examId && prev.phase !== 'SUBMITTED') {
+          state = {
+            ...createInitialState(examId, durationSeconds),
+            ...prev,
+            sessionToken: res.sessionToken,
+            student: res.student
+          };
+          if (state.phase === 'LOGIN') state.phase = 'AGREEMENT';
+          persist();
+          return { ok: true, restored: true, state: getState() };
+        }
+      } catch {
+        // Ignore corrupted JSON and initialize fresh
+      }
+    }
+
+    state = createInitialState(examId, durationSeconds);
+    state.sessionToken = res.sessionToken;
+    state.student = res.student;
+    state.phase = 'AGREEMENT';
+    persist();
+    return { ok: true, restored: false, state: getState() };
+  }
+
+  function startExam() {
+    if (state.phase === 'AGREEMENT') {
+      state.phase = 'ACTIVE';
+      persist();
+    }
+  }
+
+  function handleViolation(reason) {
+    if (state.phase !== 'ACTIVE') return false;
+    const timeStr = nowProvider().toLocaleTimeString('th-TH');
+    state.phase = 'LOCKED';
+    state.lastViolationReason = reason;
+    state.lastViolationTime = timeStr;
+    state.incidentLogs.push({
+      time: timeStr,
+      reason,
+      question: state.currentQIndex + 1
+    });
+    persist();
+    return true;
+  }
+
+  async function verifyPin(inputPin) {
+    const clean = (inputPin || '').trim();
+    if (masterPinHash) {
+      const hash = await sha256Hex(clean);
+      return hash === masterPinHash;
+    }
+    return clean === masterPin;
+  }
+
+  async function unlockWithPin(inputPin) {
+    if (state.phase !== 'LOCKED') return { ok: true };
+    const valid = await verifyPin(inputPin);
+    if (!valid) {
+      return { ok: false, error: 'รหัส Master PIN ไม่ถูกต้อง' };
+    }
+    state.phase = 'ACTIVE';
+    persist();
+    return { ok: true };
+  }
+
+  function setCurrentQuestion(index) {
+    if (index < 0) return;
+    state.currentQIndex = index;
+    persist();
+  }
+
+  function recordAnswer(qIndex, answerObj) {
+    if (state.phase !== 'ACTIVE' && state.phase !== 'LOCKED') return;
+    state.answers[qIndex] = answerObj;
+    persist();
+  }
+
+  function recordStrokes(qIndex, strokes) {
+    if (state.phase !== 'ACTIVE' && state.phase !== 'LOCKED') return;
+    state.strokeHistory[qIndex] = strokes;
+    persist();
+  }
+
+  function tickTimer() {
+    if (state.phase !== 'ACTIVE' && state.phase !== 'LOCKED') return false;
+    if (state.remainingSeconds > 0) {
+      state.remainingSeconds -= 1;
+      // Persist every 5 seconds to reduce storage churn while keeping accuracy
+      if (state.remainingSeconds % 5 === 0 || state.remainingSeconds === 0) {
+        persist();
+      }
+    }
+    return state.remainingSeconds <= 0;
+  }
+
+  async function submitExam(canvasImages = {}) {
+    if (state.phase === 'SUBMITTED') {
+      return { ok: true, receipt: state.submissionReceipt };
+    }
+    const prevPhase = state.phase;
+    state.phase = 'SUBMITTING';
+
+    const payload = {
+      examId: state.examId,
+      sessionToken: state.sessionToken,
+      student: state.student,
+      answers: state.answers,
+      incidentLogs: state.incidentLogs,
+      canvasImages
+    };
+
+    try {
+      const res = await transport.submitExam(payload);
+      if (res && res.ok) {
+        state.phase = 'SUBMITTED';
+        state.pendingRetry = false;
+        state.submissionReceipt = res;
+        persist();
+        return res;
+      }
+      state.phase = prevPhase;
+      persist();
+      return res;
+    } catch (err) {
+      state.phase = prevPhase;
+      state.pendingRetry = true;
+      persist();
+      return { ok: false, networkError: true, error: err.message };
+    }
+  }
+
+  function clearSavedSession() {
+    if (state.student.id) {
+      storage.removeItem(storageKey(state.student.id));
+    }
+    storage.removeItem(activeStudentKey());
+    state = createInitialState(examId, durationSeconds);
+  }
+
+  function getState() {
+    return structuredClone(state);
+  }
+
+  return {
+    login,
+    restoreSession,
+    startExam,
+    handleViolation,
+    unlockWithPin,
+    setCurrentQuestion,
+    recordAnswer,
+    recordStrokes,
+    tickTimer,
+    submitExam,
+    clearSavedSession,
+    getState
+  };
+}
+
+export async function sha256Hex(message) {
+  const msgUint8 = new TextEncoder().encode(message);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
