@@ -89,6 +89,7 @@ function doPost(e) {
     if (action === "login") return handleLogin(data);
     if (action === "submitExam") return handleSubmitExam(data);
     if (action === "verifyTeacherPin") return handleVerifyTeacherPin(data);
+    if (action === "resetStudentSession") return handleResetStudentSession(data);
     if (action === "getSubmissions") return handleGetSubmissions(data);
     if (action === "saveGrade") return handleSaveGrade(data);
 
@@ -128,6 +129,29 @@ function handleVerifyTeacherPin(data) {
     return jsonResponse({ ok: true, message: "PIN ถูกต้อง" });
   }
   return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
+}
+
+function handleResetStudentSession(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const expectedPin = getMasterPinFromSheet(cfgSheet);
+  const teacherPin = String(data.teacherPin || "").trim();
+  if (!teacherPin || teacherPin !== expectedPin) {
+    return jsonResponse({ ok: false, error: "รหัส Master PIN ของครูไม่ถูกต้อง" });
+  }
+
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
+
+  const studentId = String(data.studentId || "").trim();
+  const rRows = rosterSheet.getDataRange().getValues();
+  for (let i = 1; i < rRows.length; i++) {
+    if (String(rRows[i][0]).trim() === studentId) {
+      rosterSheet.getRange(i + 1, 5).setValue("");
+      return jsonResponse({ ok: true, message: `รีเซ็ตเซสชันของนักเรียนรหัส ${studentId} สำเร็จ สามารถเข้าสู่ระบบใหม่ได้แล้ว` });
+    }
+  }
+  return jsonResponse({ ok: false, error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน" });
 }
 
 function handleLogin(data) {
@@ -178,8 +202,21 @@ function handleLogin(data) {
         if (expectedPass && expectedPass !== password) {
           return jsonResponse({ ok: false, error: "รหัสผ่านนักเรียนไม่ถูกต้อง" });
         }
-        studentInfo.name = rRows[i][1] || studentInfo.name;
-        studentInfo.classroom = rRows[i][2] || studentInfo.classroom;
+        studentInfo.name = String(rRows[i][1] || "").trim() || studentInfo.name;
+        studentInfo.classroom = String(rRows[i][2] || "").trim() || studentInfo.classroom;
+
+        // ตรวจสอบ Single Active Session
+        const existingToken = String(rRows[i][4] || "").trim();
+        if (existingToken === "SUBMITTED") {
+          return jsonResponse({ ok: false, error: "นักเรียนรหัสนี้ได้ส่งข้อสอบเรียบร้อยแล้ว ไม่อนุญาตให้เข้าสอบซ้ำ" });
+        }
+        if (existingToken && (!data.sessionToken || existingToken !== data.sessionToken)) {
+          return jsonResponse({
+            ok: false,
+            code: "SESSION_ACTIVE_ON_ANOTHER_DEVICE",
+            error: "รหัสประจำตัวนี้กำลังเข้าสอบอยู่ในอุปกรณ์อื่นแล้ว ไม่อนุญาตให้ล็อกอินซ้อน (หากต้องการเปลี่ยนเครื่อง กรุณาแจ้งครูผู้คุมสอบ)"
+          });
+        }
         break;
       }
     }
@@ -187,8 +224,10 @@ function handleLogin(data) {
     if (rowIdx > 0) {
       rosterSheet.getRange(rowIdx, 5).setValue(newToken);
     } else {
-      // ถ้าระบบไม่มีชื่อล่วงหน้า ให้เพิ่มแถวใหม่พร้อม Token ทันทีเพื่อติดตาม Single Session
-      rosterSheet.appendRow([studentId, studentInfo.name, studentInfo.classroom, password, newToken]);
+      return jsonResponse({
+        ok: false,
+        error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน กรุณาตรวจสอบรหัสประจำตัวให้ถูกต้อง"
+      });
     }
   }
 
@@ -279,6 +318,17 @@ function handleSubmitExam(data) {
     "{}",
     ""
   ]);
+
+  // บันทึกสถานะว่าส่งแล้วลงในชีตรายชื่อนักเรียน เพื่อป้องกันการเข้าสอบซ้ำ
+  if (rosterSheet && studentId) {
+    const rRows = rosterSheet.getDataRange().getValues();
+    for (let i = 1; i < rRows.length; i++) {
+      if (String(rRows[i][0]).trim() === studentId) {
+        rosterSheet.getRange(i + 1, 5).setValue("SUBMITTED");
+        break;
+      }
+    }
+  }
 
   return jsonResponse({
     ok: true,

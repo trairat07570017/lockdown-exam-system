@@ -182,6 +182,16 @@ export function createGasTransport({
       return { ok: true, message: 'Demo mode verified' };
     },
 
+    async resetStudentSession(studentId, teacherPin = '') {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'resetStudentSession', studentId, teacherPin });
+      }
+      const tokens = loadDemoTokens();
+      delete tokens[studentId];
+      saveDemoTokens(tokens);
+      return { ok: true, message: 'รีเซ็ตเซสชันในโหมดทดสอบเรียบร้อยแล้ว' };
+    },
+
     async getSubmissions(examId = null, teacherPin = '') {
       if (gasUrl && fetcher) {
         return await postToGas({ action: 'getSubmissions', examId, teacherPin });
