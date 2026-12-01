@@ -497,6 +497,7 @@
     });
     let viewportState = {
       lastWidth: 0,
+      lastOuterWidth: 0,
       lastOrientation: '',
       lastDpr: window.devicePixelRatio || 1,
       orientationChangedAt: 0
@@ -832,8 +833,8 @@
     }
 
     function resetViewportBaseline() {
-      const scale = getViewportScale();
-      viewportState.lastWidth = scale > 1.01 ? Math.round(window.innerWidth * scale) : window.innerWidth;
+      viewportState.lastWidth = window.innerWidth;
+      viewportState.lastOuterWidth = window.outerWidth || 0;
       viewportState.lastOrientation = getOrientationBucket({
         orientationType: getCurrentOrientationType(),
         legacyOrientation: getLegacyOrientation(),
@@ -848,6 +849,7 @@
       const check = evaluateViewportIntegrity({
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
+        outerWidth: window.outerWidth || 0,
         availWidth: window.screen ? window.screen.availWidth : 0,
         availHeight: window.screen ? window.screen.availHeight : 0,
         orientationType: getCurrentOrientationType(),
@@ -856,12 +858,14 @@
         viewportScale: getViewportScale(),
         isIPad,
         lastWidth: viewportState.lastWidth,
+        lastOuterWidth: viewportState.lastOuterWidth,
         lastOrientation: viewportState.lastOrientation,
         lastDpr: viewportState.lastDpr,
         orientationChangedAt: viewportState.orientationChangedAt,
         nowMs: Date.now()
       });
       viewportState.lastWidth = check.nextWidth;
+      viewportState.lastOuterWidth = check.nextOuterWidth;
       viewportState.lastOrientation = check.nextOrientation;
       viewportState.lastDpr = check.nextDpr;
       return check;

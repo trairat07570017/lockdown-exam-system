@@ -167,28 +167,11 @@ test('detects iPad Split View (50/50, 2/3, initial split) and desktop window shr
   assert.equal(desktopShrink.violation, true);
 });
 
-test('ignores pinch-zoom during scroll while still catching zoomed-in Split View and keyboard height drop without orientation API', () => {
-  // Student accidentally pinch-zooms 1.35x while scrolling on iPad fullscreen (1180 / 1.35 = 874)
-  const pinchZoomScroll = evaluateViewportIntegrity({
-    innerWidth: 874,
-    innerHeight: 607,
-    availWidth: 820,
-    availHeight: 1180,
-    orientationType: 'landscape-primary',
-    viewportScale: 1.35,
-    isIPad: true,
-    lastWidth: 1180,
-    lastOrientation: 'landscape',
-    lastDpr: 2,
-    dpr: 2,
-    nowMs: 6000
-  });
-  assert.equal(pinchZoomScroll.violation, false);
-
-  // Student zooms inside 50/50 Split View (585 / 1.5 = 390, scale = 1.5 -> effective 585 < 1180 * 0.85)
-  const zoomedSplit = evaluateViewportIntegrity({
-    innerWidth: 390,
-    innerHeight: 540,
+test('allows iPad/desktop pinch-zoom in and out and desktop page zoom without false Split View lockout', () => {
+  // 1. iPad pinch-zoom in (innerWidth remains layout width 1180 while viewportScale = 1.5)
+  const ipadZoomIn = evaluateViewportIntegrity({
+    innerWidth: 1180,
+    innerHeight: 820,
     availWidth: 820,
     availHeight: 1180,
     orientationType: 'landscape-primary',
@@ -198,11 +181,79 @@ test('ignores pinch-zoom during scroll while still catching zoomed-in Split View
     lastOrientation: 'landscape',
     lastDpr: 2,
     dpr: 2,
+    nowMs: 6000
+  });
+  assert.equal(ipadZoomIn.violation, false);
+  assert.equal(ipadZoomIn.nextWidth, 1180);
+
+  // 2. iPad un-pinch back to 1.0x -> must NOT violate
+  const ipadZoomOut = evaluateViewportIntegrity({
+    innerWidth: 1180,
+    innerHeight: 820,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    viewportScale: 1.0,
+    isIPad: true,
+    lastWidth: ipadZoomIn.nextWidth,
+    lastOrientation: ipadZoomIn.nextOrientation,
+    lastDpr: 2,
+    dpr: 2,
     nowMs: 6500
   });
-  assert.equal(zoomedSplit.violation, true);
+  assert.equal(ipadZoomOut.violation, false);
 
-  // iPad portrait keyboard opens on browser lacking screen.orientation / window.orientation
+  // 3. iPad Safari Aa Page Zoom 125% (1180 -> 944 >= 0.72 * 1180, dpr stays 2)
+  const ipadPageZoom = evaluateViewportIntegrity({
+    innerWidth: 944,
+    innerHeight: 656,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 6800
+  });
+  assert.equal(ipadPageZoom.violation, false);
+
+  // 4. Desktop Safari/Chrome browser zoom (outerWidth remains 1280 while innerWidth drops to 853 even if dpr does not update)
+  const desktopZoomIn = evaluateViewportIntegrity({
+    innerWidth: 853,
+    innerHeight: 533,
+    outerWidth: 1280,
+    availWidth: 1280,
+    availHeight: 800,
+    isIPad: false,
+    lastWidth: 1280,
+    lastOuterWidth: 1280,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 6900
+  });
+  assert.equal(desktopZoomIn.violation, false);
+
+  // 5. Desktop actual window resize / Split Screen (outerWidth shrinks 1280 -> 640) still caught
+  const desktopWindowSplit = evaluateViewportIntegrity({
+    innerWidth: 640,
+    innerHeight: 800,
+    outerWidth: 640,
+    availWidth: 1280,
+    availHeight: 800,
+    isIPad: false,
+    lastWidth: 853,
+    lastOuterWidth: 1280,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 6950
+  });
+  assert.equal(desktopWindowSplit.violation, true);
+
+  // 6. iPad portrait keyboard opens on browser lacking screen.orientation / window.orientation
   const kbNoOrientationApi = evaluateViewportIntegrity({
     innerWidth: 820,
     innerHeight: 520,
