@@ -417,10 +417,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261201-4';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261201-4';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-4';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard } from './js/lockdown_guards.mjs?v=20261201-4';
+    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261201-5';
+    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261201-5';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-5';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261201-5';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -481,6 +481,7 @@
     let watermarkInterval = null;
     let sessionCheckInterval = null;
     let canvas, ctx;
+    let canvasDisplayScale = 1;
     let isDrawing = false;
     let currentTool = 'pen';
     let currentColor = '#1e293b';
@@ -771,6 +772,7 @@
       clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
       focusGuard.reset();
+      viewportGuard.reset();
       applyPrivacyBlur(false);
       if (engine) engine.clearSavedSession();
       localStorage.clear();
@@ -1090,6 +1092,13 @@
       document.getElementById('exam-timer').innerText = `${m}:${s}`;
     }
 
+    const blurReasons = { focus: false, viewport: false };
+
+    function setGuardBlur(source, enabled) {
+      blurReasons[source] = Boolean(enabled);
+      applyPrivacyBlur(blurReasons.focus || blurReasons.viewport);
+    }
+
     function applyPrivacyBlur(enabled) {
       const examScreen = document.getElementById('exam-screen');
       if (examScreen) {
@@ -1101,11 +1110,20 @@
     }
 
     const focusGuard = createFocusGuard({
-      graceMs: 450,
+      graceMs: 650,
       isActive: () => isActivePhase(),
       isHidden: () => document.hidden,
       hasFocus: () => (typeof document.hasFocus === 'function' ? document.hasFocus() : true),
-      onPrivacyBlur: (enabled) => applyPrivacyBlur(enabled),
+      onPrivacyBlur: (enabled) => setGuardBlur('focus', enabled),
+      onViolation: (reason) => triggerViolation(reason)
+    });
+
+    const viewportGuard = createViewportGuard({
+      settleMs: 750,
+      isActive: () => isActivePhase(),
+      evaluate: () => runViewportCheck(),
+      onPrivacyBlur: (enabled) => setGuardBlur('viewport', enabled),
+      onBaselineSync: () => resetViewportBaseline(),
       onViolation: (reason) => triggerViolation(reason)
     });
 
@@ -1137,6 +1155,9 @@
 
       const markOrientationChange = () => {
         viewportState.orientationChangedAt = Date.now();
+        if (isActivePhase()) {
+          viewportGuard.checkViewport();
+        }
       };
       window.addEventListener('orientationchange', markOrientationChange);
       if (window.screen && window.screen.orientation && window.screen.orientation.addEventListener) {
@@ -1145,17 +1166,14 @@
 
       window.addEventListener('resize', () => {
         if (!isActivePhase()) return;
-        const vp = runViewportCheck();
-        if (vp.violation) {
-          applyPrivacyBlur(true);
-          triggerViolation(vp.reason);
-        }
+        viewportGuard.checkViewport();
       });
 
       // 1. Tab switch or window minimized to taskbar (Universal: mobile & desktop — immediate lock)
       document.addEventListener('visibilitychange', () => {
         if (isActivePhase() && document.hidden) {
           focusGuard.reset();
+          viewportGuard.reset();
           applyPrivacyBlur(true);
           triggerViolation('สลับแท็บ หรือย่อเบราว์เซอร์ไปที่แถบงาน (Visibility Hidden)');
         }
@@ -1165,13 +1183,14 @@
       window.addEventListener('pagehide', () => {
         if (isActivePhase()) {
           focusGuard.reset();
+          viewportGuard.reset();
           applyPrivacyBlur(true);
           triggerViolation('หน้าต่างถูกปิด หรือสลับแอป (Page Hide)');
         }
       });
 
-      // 3. Application Focus Loss (Alt-Tab, iPad Slide Over ChatGPT/AI) with 450ms grace debounce
-      // Blurs content immediately at 0ms while avoiding false lockouts on transient mobile tap/scroll chrome focus dips.
+      // 3. Application Focus Loss (Alt-Tab, iPad Slide Over ChatGPT/AI) with 650ms grace debounce
+      // Blurs content immediately at 0ms while avoiding false lockouts on rotation or transient tap/scroll focus dips.
       window.addEventListener('blur', () => focusGuard.handleWindowBlur());
       window.addEventListener('focus', () => focusGuard.handleWindowFocus());
 
@@ -1181,11 +1200,7 @@
         if (!isActivePhase()) return;
         focusGuard.checkHeartbeat();
         if (!isActivePhase()) return;
-        const vp = runViewportCheck();
-        if (vp.violation) {
-          applyPrivacyBlur(true);
-          triggerViolation(vp.reason);
-        }
+        viewportGuard.checkViewport();
       }, 500);
     }
 
@@ -1195,6 +1210,9 @@
 
     function triggerViolation(reason) {
       focusGuard.reset();
+      viewportGuard.reset();
+      blurReasons.focus = false;
+      blurReasons.viewport = false;
       if (engine.handleViolation(reason)) {
         applyPrivacyBlur(true);
         showLockoutModal(engine.getState());
@@ -1223,6 +1241,9 @@
       const res = await engine.unlockWithPin(document.getElementById('master-pin-input').value);
       if (res.ok) {
         focusGuard.reset();
+        viewportGuard.reset();
+        blurReasons.focus = false;
+        blurReasons.viewport = false;
         resetViewportBaseline();
         document.getElementById('lockout-modal').classList.add('hidden');
         applyPrivacyBlur(false);
@@ -1293,8 +1314,8 @@
         isDrawing = true;
         canvas.setPointerCapture(e.pointerId);
         const rect = canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
+        const x = (e.clientX - rect.left) / (canvasDisplayScale || 1);
+        const y = (e.clientY - rect.top) / (canvasDisplayScale || 1);
         currentStroke = { tool: currentTool, color: currentColor, width: 2.5, points: [{ x, y }] };
         ctx.beginPath();
         ctx.moveTo(x, y);
@@ -1304,8 +1325,8 @@
       canvas.addEventListener('pointermove', (e) => {
         if (!isDrawing || !currentStroke || !isActivePhase()) return;
         const rect = canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
+        const x = (e.clientX - rect.left) / (canvasDisplayScale || 1);
+        const y = (e.clientY - rect.top) / (canvasDisplayScale || 1);
         currentStroke.points.push({ x, y });
         drawSegment(currentStroke, currentStroke.points[currentStroke.points.length - 2], { x, y });
       });
@@ -1363,9 +1384,25 @@
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(1, rect.width) * dpr;
       canvas.height = Math.max(1, rect.height) * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(dpr * canvasDisplayScale, 0, 0, dpr * canvasDisplayScale, 0, 0);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+    }
+
+    function computeCanvasDisplayScale(strokes, rectWidth, rectHeight) {
+      if (!strokes || !strokes.length || rectWidth <= 20 || rectHeight <= 20) return 1;
+      let maxX = 0;
+      let maxY = 0;
+      strokes.forEach((strk) => {
+        (strk.points || []).forEach((pt) => {
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y > maxY) maxY = pt.y;
+        });
+      });
+      if (maxX <= rectWidth - 8 && maxY <= rectHeight - 8) return 1;
+      const scaleX = maxX > 0 ? (rectWidth - 12) / maxX : 1;
+      const scaleY = maxY > 0 ? (rectHeight - 12) / maxY : 1;
+      return Math.max(0.25, Math.min(1, scaleX, scaleY));
     }
 
     function drawSegment(strk, p1, p2, targetCtx = ctx) {
@@ -1386,8 +1423,14 @@
     function redrawCanvasFromState(idx) {
       if (!canvas) return;
       const rect = canvas.parentElement.getBoundingClientRect();
-      ctx.clearRect(0, 0, rect.width, rect.height);
       const strokes = engine.getState().strokeHistory[idx] || [];
+      canvasDisplayScale = computeCanvasDisplayScale(strokes, rect.width, rect.height);
+      const dpr = window.devicePixelRatio || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      ctx.setTransform(dpr * canvasDisplayScale, 0, 0, dpr * canvasDisplayScale, 0, 0);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       document.getElementById('canvas-empty-hint').classList.toggle('hidden', strokes.length > 0);
       strokes.forEach((strk) => {
         if (!strk.points.length) return;
@@ -1430,12 +1473,7 @@
       for (const qIdx in st.strokeHistory) {
         const strokes = st.strokeHistory[qIdx] || [];
         if (strokes.length > 0 && !allPngs[qIdx]) {
-          if (examVisible && canvas) {
-            redrawCanvasFromState(Number(qIdx));
-            allPngs[qIdx] = canvas.toDataURL('image/png');
-          } else {
-            allPngs[qIdx] = renderStrokesToDataUrl(strokes);
-          }
+          allPngs[qIdx] = renderStrokesToDataUrl(strokes);
         }
       }
       return allPngs;
@@ -1445,7 +1483,7 @@
       if (!canvas) return;
       const strokes = engine.getState().strokeHistory[idx] || [];
       if (strokes.length > 0) {
-        renderedPngCache[idx] = canvas.toDataURL('image/png');
+        renderedPngCache[idx] = renderStrokesToDataUrl(strokes);
       } else {
         delete renderedPngCache[idx];
       }
@@ -1491,6 +1529,7 @@
       clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
       focusGuard.reset();
+      viewportGuard.reset();
       applyPrivacyBlur(false);
       if (engine) engine.clearSavedSession();
       pendingSubmitPngs = null;
@@ -1570,6 +1609,7 @@
       clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
       focusGuard.reset();
+      viewportGuard.reset();
       applyPrivacyBlur(false);
       const retryBtn = document.getElementById('btn-retry-submit');
       if (retryBtn) retryBtn.disabled = true;

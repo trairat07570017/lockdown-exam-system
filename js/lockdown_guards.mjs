@@ -104,9 +104,22 @@ export function evaluateViewportIntegrity({
     };
   }
 
-  const expectedNonIPadWidth = availWidth > 0
-    ? (availHeight > 0 && orientation === 'portrait' ? Math.min(availWidth, availHeight) : availWidth)
-    : 0;
+  const expectedNonIPadWidth = (() => {
+    if (availWidth <= 0) return 0;
+    if (availHeight <= 0) return availWidth;
+    const shortSide = Math.min(availWidth, availHeight);
+    const longSide = Math.max(availWidth, availHeight);
+    // Explicitly portrait mobile/tablet (portrait orientationType or legacy portrait 0/180): use shortSide.
+    if (orientationType.startsWith('portrait') || legacyOrientation === 0 || legacyOrientation === 180) {
+      return shortSide;
+    }
+    // Explicitly landscape mobile (e.g. iOS Safari where availWidth stays portrait 390 while rotated to 844): use longSide.
+    if (orientationType.startsWith('landscape') || legacyOrientation === 90 || legacyOrientation === -90) {
+      return longSide;
+    }
+    // Desktop / non-orientation browsers: keep screen.availWidth so shrinking a landscape desktop window to vertical portrait proportions is still detected.
+    return availWidth;
+  })();
 
   // On desktop/non-iPad with outerWidth available, browser zoom (Ctrl+/Ctrl-/pinch) shrinks innerWidth
   // while leaving the OS browser window width (outerWidth) intact. Only catch real window shrinking.
@@ -241,6 +254,82 @@ export function createFocusGuard({
     handleWindowBlur,
     handleWindowFocus,
     checkHeartbeat,
+    reset
+  };
+}
+
+/**
+ * Blurs the screen immediately (0 ms) when viewport shrinkage is detected, then waits briefly
+ * (settleMs) so asynchronous OS Screen Orientation Change animations (portrait <-> landscape)
+ * finish before deciding whether a genuine Window Shrink / Split View occurred.
+ */
+export function createViewportGuard({
+  settleMs = 750,
+  isActive = () => true,
+  evaluate = () => ({ violation: false, reason: null }),
+  onPrivacyBlur = () => {},
+  onBaselineSync = () => {},
+  onViolation = () => {},
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id)
+} = {}) {
+  let pendingTimer = null;
+  let blurredByGuard = false;
+
+  function cancelPending() {
+    if (pendingTimer !== null) {
+      clearTimer(pendingTimer);
+      pendingTimer = null;
+    }
+  }
+
+  function reset() {
+    cancelPending();
+    if (blurredByGuard) {
+      blurredByGuard = false;
+      onPrivacyBlur(false);
+    }
+  }
+
+  function checkViewport() {
+    if (!isActive()) {
+      reset();
+      return;
+    }
+    const vp = evaluate();
+    if (!vp || !vp.violation) {
+      cancelPending();
+      if (blurredByGuard) {
+        blurredByGuard = false;
+        onPrivacyBlur(false);
+      }
+      return;
+    }
+
+    blurredByGuard = true;
+    onPrivacyBlur(true);
+    if (pendingTimer !== null) return;
+
+    pendingTimer = setTimer(() => {
+      pendingTimer = null;
+      if (!isActive()) {
+        reset();
+        return;
+      }
+      const recheck = evaluate();
+      if (recheck && recheck.violation) {
+        blurredByGuard = false;
+        onViolation(recheck.reason);
+      } else {
+        blurredByGuard = false;
+        onPrivacyBlur(false);
+        onBaselineSync();
+      }
+    }, settleMs);
+  }
+
+  return {
+    checkViewport,
     reset
   };
 }

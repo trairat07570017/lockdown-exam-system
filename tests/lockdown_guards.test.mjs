@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, createFocusGuard } from '../js/lockdown_guards.mjs';
+import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, createFocusGuard, createViewportGuard } from '../js/lockdown_guards.mjs';
 
 test('detectInAppBrowser blocks LINE and social WebViews while allowing Safari/Chrome', () => {
   assert.deepEqual(
@@ -334,4 +334,103 @@ test('createFocusGuard prevents false lockouts on brief tap/scroll blur while ca
   hidden = true;
   guard.checkHeartbeat();
   assert.equal(violations.length, 2);
+});
+
+test('createViewportGuard tolerates rotation animation glitches via settleMs while catching real Split View shrink', () => {
+  let active = true;
+  let simState = {
+    // Frame 1: iPad rotates landscape (1180) -> portrait (820), innerWidth already 820 while orientationType lags at landscape
+    innerWidth: 820,
+    innerHeight: 1180,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape'
+  };
+  const blurStates = [];
+  const violations = [];
+  let baselineSynced = 0;
+  let timerId = 0;
+  const timers = new Map();
+
+  const vpGuard = createViewportGuard({
+    settleMs: 750,
+    isActive: () => active,
+    evaluate: () => evaluateViewportIntegrity({ ...simState }),
+    onPrivacyBlur: (v) => blurStates.push(v),
+    onBaselineSync: () => { baselineSynced += 1; },
+    onViolation: (r) => violations.push(r),
+    setTimer: (fn) => {
+      const id = ++timerId;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimer: (id) => timers.delete(id)
+  });
+
+  // Rotation mid-animation triggers blur immediately, schedules settle check
+  vpGuard.checkViewport();
+  assert.deepEqual(blurStates, [true]);
+  assert.equal(violations.length, 0);
+  assert.equal(timers.size, 1);
+
+  // Rotation settles: orientationType finishes updating to portrait-primary -> recheck passes cleanly!
+  simState.orientationType = 'portrait-primary';
+  const [rotTimerFn] = [...timers.values()];
+  timers.clear();
+  rotTimerFn();
+  assert.equal(violations.length, 0);
+  assert.equal(baselineSynced, 1);
+  assert.deepEqual(blurStates, [true, false]);
+
+  // Also test iPhone/Android landscape <-> portrait rotation when screen.availWidth stays unswapped (390x844)
+  const phoneRotateToLandscape = evaluateViewportIntegrity({
+    innerWidth: 844,
+    innerHeight: 390,
+    outerWidth: 844,
+    availWidth: 390,
+    availHeight: 844,
+    orientationType: 'landscape-primary',
+    isIPad: false,
+    lastWidth: 390,
+    lastOuterWidth: 390,
+    lastOrientation: 'portrait',
+    nowMs: 8000
+  });
+  assert.equal(phoneRotateToLandscape.violation, false);
+
+  const phoneRotateToPortrait = evaluateViewportIntegrity({
+    innerWidth: 390,
+    innerHeight: 844,
+    outerWidth: 390,
+    availWidth: 390,
+    availHeight: 844,
+    orientationType: 'portrait-primary',
+    isIPad: false,
+    lastWidth: 844,
+    lastOuterWidth: 844,
+    lastOrientation: 'landscape',
+    nowMs: 9000
+  });
+  assert.equal(phoneRotateToPortrait.violation, false);
+
+  // Sustained Split View after settleMs -> MUST trigger lockout violation
+  simState = {
+    innerWidth: 585,
+    innerHeight: 820,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape'
+  };
+  vpGuard.checkViewport();
+  const [splitTimerFn] = [...timers.values()];
+  timers.clear();
+  splitTimerFn();
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /Split View/);
 });
