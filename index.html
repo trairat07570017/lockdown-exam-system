@@ -410,6 +410,17 @@
       sessionStorage.clear();
       window.location.replace(window.location.pathname);
     }
+    const kickedMsg = urlParams.get('kicked');
+    if (kickedMsg) {
+      const errBoxBoot = document.getElementById('login-error');
+      if (errBoxBoot) {
+        errBoxBoot.innerText = '⚠️ ' + kickedMsg;
+        errBoxBoot.classList.remove('hidden');
+      }
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+    }
     const selectEl = document.getElementById('select-exam-set');
     let catalogMap = { ...EXAM_SETS };
     let currentExamSet = Object.values(EXAM_SETS)[0] || { id: '', title: '', subject: '', durationSeconds: 3000, questions: [] };
@@ -679,7 +690,7 @@
           return;
         }
         if (st.phase === 'LOCKED' || st.phase === 'ACTIVE') {
-          enterExamUI(st);
+          enterExamUI(st, true);
           if (st.phase === 'LOCKED') showLockoutModal(st);
         } else {
           document.getElementById('login-screen').classList.add('hidden');
@@ -687,7 +698,7 @@
           document.getElementById('agreement-exam-title').innerText = currentExamSet.title;
           document.getElementById('agreement-student-name').innerText = st.student.name || 'นักเรียน';
           document.getElementById('agreement-student-meta').innerText = `รหัสประจำตัว: ${st.student.id} | ห้อง: ${st.student.classroom}`;
-          startSessionHeartbeat();
+          startSessionHeartbeat(false);
         }
       } catch (err) {
         errBox.innerText = 'เกิดข้อผิดพลาดในการเชื่อมต่อ: ' + err.message;
@@ -698,31 +709,60 @@
       }
     });
 
-    // Remote Force Logout Heartbeat Checker (ครอบคลุมทุกสถานะที่ล็อกอิน: AGREEMENT, ACTIVE, LOCKED)
-    function startSessionHeartbeat() {
+    let isForceRedirecting = false;
+    function performForceLogoutRedirect(reasonMsg) {
+      if (isForceRedirecting) return;
+      isForceRedirecting = true;
+      isSubmitting = true;
+      clearInterval(timerInterval);
+      clearInterval(guardInterval);
+      clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
-      sessionCheckInterval = setInterval(async () => {
-        if (isSubmitting || !engine) return;
-        const st = engine.getState();
-        if (!['AGREEMENT', 'ACTIVE', 'LOCKED'].includes(st.phase)) return;
-        if (!st.student || !st.student.id || !st.sessionToken) return;
-        try {
-          const res = await transport.checkSession({ studentId: st.student.id, sessionToken: st.sessionToken });
-          if (res && res.code === 'FORCE_LOGOUT') {
-            clearInterval(timerInterval);
-            clearInterval(guardInterval);
-            clearInterval(watermarkInterval);
-            clearInterval(sessionCheckInterval);
-            alert('⚠️ ' + (res.error || 'ครูผู้คุมสอบได้สั่งให้ออกจากระบบ'));
-            if (engine) engine.clearSavedSession();
-            localStorage.clear();
-            sessionStorage.clear();
-            location.href = location.pathname;
-          }
-        } catch (e) {
-          // Ignore transient network ping issues
+      applyPrivacyBlur(false);
+      if (engine) engine.clearSavedSession();
+      localStorage.clear();
+      sessionStorage.clear();
+      const msg = encodeURIComponent(reasonMsg || 'ครูผู้คุมสอบได้สั่งให้ออกจากระบบ / ล้างเซสชันแล้ว');
+      location.replace(`${location.pathname}?kicked=${msg}`);
+    }
+
+    async function checkSessionNow() {
+      if (isSubmitting || isForceRedirecting || !engine) return;
+      const st = engine.getState();
+      if (!['AGREEMENT', 'ACTIVE', 'LOCKED', 'SUBMITTED'].includes(st.phase)) return;
+      if (!st.student || !st.student.id) return;
+      if (st.phase !== 'SUBMITTED' && !st.sessionToken) return;
+      try {
+        const res = await transport.checkSession({
+          studentId: st.student.id,
+          sessionToken: st.sessionToken || '',
+          phase: st.phase,
+          examId: st.examId || ''
+        });
+        if (res && res.code === 'FORCE_LOGOUT') {
+          performForceLogoutRedirect(res.error);
         }
-      }, 25000);
+      } catch (e) {
+        // Ignore transient network ping issues
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && engine) {
+        const ph = engine.getState().phase;
+        if (['AGREEMENT', 'LOCKED', 'SUBMITTED'].includes(ph)) {
+          checkSessionNow();
+        }
+      }
+    });
+
+    // Remote Force Logout / Session Reset Heartbeat Checker (ครอบคลุมทุกสถานะรวมถึง SUBMITTED)
+    function startSessionHeartbeat(runImmediately = true) {
+      clearInterval(sessionCheckInterval);
+      if (runImmediately) {
+        checkSessionNow();
+      }
+      sessionCheckInterval = setInterval(checkSessionNow, 10000);
     }
 
     function getCurrentOrientationType() {
@@ -779,10 +819,10 @@
         return;
       }
       engine.startExam();
-      enterExamUI(engine.getState());
+      enterExamUI(engine.getState(), false);
     });
 
-    function enterExamUI(state) {
+    function enterExamUI(state, runHeartbeatImmediately = true) {
       document.getElementById('login-screen').classList.add('hidden');
       document.getElementById('agreement-screen').classList.add('hidden');
       document.getElementById('exam-screen').classList.remove('hidden');
@@ -798,7 +838,7 @@
       initCanvas();
       initPalette();
       startTimerLoop();
-      startSessionHeartbeat();
+      startSessionHeartbeat(runHeartbeatImmediately);
       loadQuestion(state.currentQIndex || 0);
       attachSecurityListeners();
       if (state.phase === 'LOCKED') {
@@ -1461,6 +1501,7 @@
         const afterState = engine.getState();
         if (res && res.ok) {
           pendingSubmitPngs = null;
+          startSessionHeartbeat(false);
         }
         renderResultScreen(afterState, allPngs, res);
       } catch (err) {

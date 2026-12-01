@@ -316,10 +316,25 @@ function handleCheckSession(data) {
 
   const studentId = String(data.studentId || "").trim();
   const sessionToken = String(data.sessionToken || "").trim();
+  const phase = String(data.phase || "").trim();
+  const examId = String(data.examId || "").trim();
   const rRows = rosterSheet.getDataRange().getValues();
   for (let i = 1; i < rRows.length; i++) {
     if (String(rRows[i][0]).trim() === studentId) {
       const activeToken = String(rRows[i][4] || "").trim();
+      const submittedExams = parseSubmittedExamIds(rRows[i][5]);
+
+      if (phase === "SUBMITTED") {
+        if (examId && submittedExams.indexOf(examId) === -1 && !activeToken) {
+          return jsonResponse({
+            ok: false,
+            code: "FORCE_LOGOUT",
+            error: "ครูผู้คุมสอบได้ล้างเซสชันเพื่อให้เข้าสอบใหม่แล้ว"
+          });
+        }
+        return jsonResponse({ ok: true, active: false, submitted: true });
+      }
+
       if (!activeToken || activeToken === "LOGGED_OUT" || activeToken !== sessionToken) {
         return jsonResponse({
           ok: false,

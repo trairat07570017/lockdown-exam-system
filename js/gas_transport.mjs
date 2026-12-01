@@ -379,11 +379,19 @@ export function createGasTransport({
       };
     },
 
-    async checkSession({ studentId, sessionToken }) {
+    async checkSession({ studentId, sessionToken, phase = '', examId = '' }) {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'checkSession', studentId, sessionToken });
+        return await postToGas({ action: 'checkSession', studentId, sessionToken, phase, examId });
       }
       const tokens = loadDemoTokens();
+      if (phase === 'SUBMITTED') {
+        const submittedMap = loadDemoSubmittedExams();
+        const submittedList = submittedMap[studentId] || [];
+        if (examId && !submittedList.includes(examId) && !tokens[studentId]) {
+          return { ok: false, code: 'FORCE_LOGOUT', error: 'ครูผู้คุมสอบได้ล้างเซสชันเพื่อให้เข้าสอบใหม่แล้ว' };
+        }
+        return { ok: true, active: false, submitted: true };
+      }
       if (!tokens[studentId] || tokens[studentId] !== sessionToken) {
         return { ok: false, code: 'FORCE_LOGOUT', error: 'เซสชันสิ้นสุดลงแล้ว' };
       }

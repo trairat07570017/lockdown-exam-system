@@ -357,4 +357,23 @@ test('room-scoped exams & 2-step lookupStudentExams: filters exams by student ro
   const allItem = lookupAfterSubmit.exams.find((e) => e.id === 'exam_all');
   assert.equal(room1Item.alreadySubmitted, true);
   assert.equal(allItem.alreadySubmitted, false);
+
+  // While SUBMITTED on result screen, checkSession stays ok; once teacher resets exam_room_1, checkSession triggers FORCE_LOGOUT
+  const checkBeforeReset = await transport.checkSession({
+    studentId: '40125',
+    sessionToken: okLogin.sessionToken,
+    phase: 'SUBMITTED',
+    examId: 'exam_room_1'
+  });
+  assert.equal(checkBeforeReset.ok, true);
+
+  await transport.resetStudentSession('40125', 'T1', 'exam_room_1');
+  const checkAfterReset = await transport.checkSession({
+    studentId: '40125',
+    sessionToken: okLogin.sessionToken,
+    phase: 'SUBMITTED',
+    examId: 'exam_room_1'
+  });
+  assert.equal(checkAfterReset.ok, false);
+  assert.equal(checkAfterReset.code, 'FORCE_LOGOUT');
 });
