@@ -15,10 +15,29 @@
       -webkit-user-select: none;
       -moz-user-select: none;
       user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
     }
     input, textarea, select {
       -webkit-user-select: text;
       user-select: text;
+      -webkit-touch-callout: default;
+    }
+    #exam-screen #question-text,
+    #exam-screen #mcq-container,
+    #exam-screen .choice-card,
+    #exam-screen #scratch-section {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    img {
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+    #exam-screen.privacy-blurred {
+      filter: blur(18px);
+      transition: filter 0.04s linear;
     }
     h1, h2, h3, h4, .font-prompt { font-family: 'Prompt', sans-serif; }
     #watermark-layer {
@@ -26,18 +45,19 @@
       position: fixed;
       inset: 0;
       z-index: 40;
-      opacity: 0.11;
+      opacity: 0.13;
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      grid-template-rows: repeat(4, 1fr);
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: repeat(6, 1fr);
       overflow: hidden;
     }
     .watermark-item {
       transform: rotate(-24deg);
+      transition: transform 1.8s ease-in-out;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 14px;
+      font-size: 12px;
       font-weight: 700;
       color: #0f172a;
       white-space: nowrap;
@@ -45,6 +65,18 @@
     canvas { touch-action: none; }
     .choice-card:hover { border-color: #3b82f6; background-color: #eff6ff; }
     .choice-card.selected { border-color: #2563eb; background-color: #dbeafe; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); }
+    @media print {
+      body * { display: none !important; }
+      body::after {
+        content: "ไม่อนุญาตให้พิมพ์หรือบันทึก PDF หน้าข้อสอบ";
+        display: block;
+        padding: 3rem;
+        font-size: 1.25rem;
+        font-weight: 700;
+        text-align: center;
+        color: #be123c;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
@@ -125,12 +157,21 @@
         <div class="text-xs text-slate-600 mt-0.5" id="agreement-student-meta"></div>
       </div>
 
-      <div class="space-y-2 text-left bg-slate-50 p-4 rounded-xl text-xs text-slate-600 border border-slate-200 mb-6">
-        <div>✓ ห้ามสลับแท็บ ย่อเบราว์เซอร์ หรือเปิดแอปอื่นเด็ดขาด (ตรวจพบ = ล็อกหน้าจอทันที)</div>
+      <div class="space-y-2 text-left bg-slate-50 p-4 rounded-xl text-xs text-slate-600 border border-slate-200 mb-4">
+        <div>✓ ห้ามสลับแท็บ ย่อเบราว์เซอร์ แบ่งครึ่งจอ (Split View) หรือเปิดแอปอื่นลอยทับ (Slide Over)</div>
         <div>✓ อนุญาตให้ 1 รหัสประจำตัวเข้าสอบได้เพียง 1 เครื่องเท่านั้น</div>
-        <div>✓ ห้ามคลิกขวา คัดลอกข้อความ หรือจับภาพหน้าจอ</div>
+        <div>✓ ห้ามคลิกขวา กดค้างเพื่อค้นหา/แปลภาษา/เรียก AI หรือจับภาพหน้าจอ</div>
         <div>✓ คำตอบและภาพทดเลขจะถูกเซฟอัตโนมัติ (หากเครื่องดับหรือรีเฟรช สามารถทำต่อได้)</div>
       </div>
+
+      <div class="text-left bg-indigo-50 border border-indigo-200 rounded-xl p-3.5 text-xs text-indigo-900 mb-6 space-y-1">
+        <div class="font-bold text-indigo-800">📱 เช็กลิสต์สำหรับวันสอบจริงบน iPad (Guided Access):</div>
+        <div>1. เปิดหน้าสอบแบบ <b>เต็มจอ Safari</b> (ปิด Split View / Stage Manager ให้เรียบร้อย)</div>
+        <div>2. เปิด <b>Guided Access (การเข้าถึงเครื่องตามคำแนะนำ)</b> โดยกดปุ่ม Power/Home 3 ครั้งก่อนเริ่ม</div>
+        <div>3. แนะนำใช้คีย์บอร์ดมาตรฐานและห้ามแตะขอบจอดึงแถบแอปอื่นขึ้นมา</div>
+      </div>
+
+      <div id="agreement-error" class="hidden text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5 mb-3 text-left"></div>
       <button id="btn-start-exam" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-lg text-base">
         ยินยอมและเริ่มทำข้อสอบ
       </button>
@@ -194,7 +235,7 @@
               <label class="text-xs font-bold text-slate-600 uppercase">คำตอบสุดท้าย (Final Answer):</label>
               <div class="flex flex-wrap gap-1" id="math-symbol-bar"></div>
             </div>
-            <input type="text" id="answer-input" placeholder="กรอกคำตอบสุดท้าย..." class="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none text-base">
+            <input type="text" id="answer-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="กรอกคำตอบสุดท้าย..." class="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none text-base">
           </div>
         </div>
 
@@ -323,6 +364,7 @@
     import { createExamEngine, sha256Hex } from './js/exam_engine.mjs';
     import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs';
     import { EXAM_SETS } from './js/exam_sets.mjs';
+    import { detectIPadDevice, evaluateViewportIntegrity, getOrientationBucket } from './js/lockdown_guards.mjs';
 
     // LINE In-App Browser Auto-Handoff: If opened inside LINE, force external browser for lockdown compliance
     if (/Line\//i.test(navigator.userAgent) && !window.location.search.includes('openExternalBrowser=1')) {
@@ -353,6 +395,7 @@
     let engine = null;
     let timerInterval = null;
     let guardInterval = null;
+    let watermarkInterval = null;
     let sessionCheckInterval = null;
     let canvas, ctx;
     let isDrawing = false;
@@ -363,6 +406,16 @@
     let pendingSubmitPngs = null;
     let isSubmitting = false;
     let securityAttached = false;
+    const isIPad = detectIPadDevice({
+      userAgent: navigator.userAgent,
+      maxTouchPoints: navigator.maxTouchPoints || 0
+    });
+    let viewportState = {
+      lastWidth: 0,
+      lastOrientation: '',
+      lastDpr: window.devicePixelRatio || 1,
+      orientationChangedAt: 0
+    };
 
     async function initEngine(examId) {
       currentExamSet = EXAM_SETS[examId] || EXAM_SETS.quiz_m4_1;
@@ -479,6 +532,7 @@
           if (res && res.code === 'FORCE_LOGOUT') {
             clearInterval(timerInterval);
             clearInterval(guardInterval);
+            clearInterval(watermarkInterval);
             clearInterval(sessionCheckInterval);
             alert('⚠️ ' + (res.error || 'ครูผู้คุมสอบได้สั่งให้ออกจากระบบ'));
             if (engine) engine.clearSavedSession();
@@ -492,8 +546,59 @@
       }, 25000);
     }
 
-    // Agreement Consent Start (Focus-Only Lockdown)
+    function getCurrentOrientationType() {
+      return (window.screen && window.screen.orientation && window.screen.orientation.type) || '';
+    }
+
+    function getLegacyOrientation() {
+      return typeof window.orientation === 'number' ? window.orientation : null;
+    }
+
+    function resetViewportBaseline() {
+      viewportState.lastWidth = window.innerWidth;
+      viewportState.lastOrientation = getOrientationBucket({
+        orientationType: getCurrentOrientationType(),
+        legacyOrientation: getLegacyOrientation(),
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight
+      });
+      viewportState.lastDpr = window.devicePixelRatio || 1;
+      viewportState.orientationChangedAt = 0;
+    }
+
+    function runViewportCheck() {
+      const check = evaluateViewportIntegrity({
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        availWidth: window.screen ? window.screen.availWidth : 0,
+        availHeight: window.screen ? window.screen.availHeight : 0,
+        orientationType: getCurrentOrientationType(),
+        legacyOrientation: getLegacyOrientation(),
+        dpr: window.devicePixelRatio || 1,
+        isIPad,
+        lastWidth: viewportState.lastWidth,
+        lastOrientation: viewportState.lastOrientation,
+        lastDpr: viewportState.lastDpr,
+        orientationChangedAt: viewportState.orientationChangedAt,
+        nowMs: Date.now()
+      });
+      viewportState.lastWidth = check.nextWidth;
+      viewportState.lastOrientation = check.nextOrientation;
+      viewportState.lastDpr = check.nextDpr;
+      return check;
+    }
+
+    // Agreement Consent Start (Focus-Only + iPad Anti-AI Lockdown)
     document.getElementById('btn-start-exam').addEventListener('click', () => {
+      const errEl = document.getElementById('agreement-error');
+      errEl.classList.add('hidden');
+      resetViewportBaseline();
+      const vp = runViewportCheck();
+      if (vp.violation) {
+        errEl.innerText = '⚠ ' + vp.reason + ' กรุณาปิด Split View / Stage Manager ให้เต็มจอก่อนเริ่มสอบ';
+        errEl.classList.remove('hidden');
+        return;
+      }
       engine.startExam();
       enterExamUI(engine.getState());
     });
@@ -509,6 +614,7 @@
       document.getElementById('header-student-id').innerText = `${state.student.id} (${state.student.classroom})`;
       document.getElementById('total-q-count').innerText = currentExamSet.questions.length;
 
+      resetViewportBaseline();
       buildWatermarks(state.student);
       initCanvas();
       initPalette();
@@ -516,19 +622,52 @@
       startSessionHeartbeat();
       loadQuestion(state.currentQIndex || 0);
       attachSecurityListeners();
+      if (state.phase === 'LOCKED') {
+        applyPrivacyBlur(true);
+      } else {
+        applyPrivacyBlur(false);
+      }
+    }
+
+    let watermarkTick = 0;
+    function updateWatermarkCells(student) {
+      const layer = document.getElementById('watermark-layer');
+      if (!layer || layer.classList.contains('hidden')) return;
+      const timeStr = new Date().toLocaleTimeString('th-TH', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      });
+      const label = `${student.name} (${student.id}) • ${timeStr}`;
+      watermarkTick += 1;
+      const driftX = Math.round(Math.sin(watermarkTick / 6) * 14);
+      const driftY = Math.round(Math.cos(watermarkTick / 8) * 10);
+      layer.querySelectorAll('.watermark-item').forEach((item, idx) => {
+        item.innerText = label;
+        const offsetSign = idx % 2 === 0 ? 1 : -1;
+        item.style.transform = `translate(${driftX * offsetSign}px, ${driftY * offsetSign}px) rotate(-24deg)`;
+      });
     }
 
     function buildWatermarks(student) {
       const layer = document.getElementById('watermark-layer');
       layer.innerHTML = '';
       layer.classList.remove('hidden');
-      const label = `${student.name} (${student.id}) ${new Date().toLocaleTimeString('th-TH')}`;
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 24; i++) {
         const div = document.createElement('div');
         div.className = 'watermark-item';
-        div.innerText = label;
         layer.appendChild(div);
       }
+      updateWatermarkCells(student);
+      clearInterval(watermarkInterval);
+      watermarkInterval = setInterval(() => {
+        if (!engine) return;
+        const st = engine.getState();
+        if (st.phase === 'ACTIVE' || st.phase === 'LOCKED') {
+          updateWatermarkCells(st.student || student);
+        }
+      }, 1000);
     }
 
     function initPalette() {
@@ -651,7 +790,9 @@
         renderTimer(engine.getState().remainingSeconds);
         if (expired) {
           clearInterval(timerInterval);
+          isSubmitting = true;
           alert('หมดเวลาทำข้อสอบแล้ว ระบบจะดำเนินการส่งข้อสอบอัตโนมัติ');
+          isSubmitting = false;
           performSubmit();
         }
       }, 1000);
@@ -661,6 +802,16 @@
       const m = Math.floor(sec / 60).toString().padStart(2, '0');
       const s = (sec % 60).toString().padStart(2, '0');
       document.getElementById('exam-timer').innerText = `${m}:${s}`;
+    }
+
+    function applyPrivacyBlur(enabled) {
+      const examScreen = document.getElementById('exam-screen');
+      if (examScreen) {
+        examScreen.classList.toggle('privacy-blurred', Boolean(enabled));
+      }
+      if (canvas) {
+        canvas.style.filter = enabled ? 'blur(18px)' : 'none';
+      }
     }
 
     // Security Listeners
@@ -684,13 +835,32 @@
         }
         if (e.key === 'PrintScreen') {
           e.preventDefault();
+          applyPrivacyBlur(true);
           triggerViolation('พยายามแคปหน้าจอ (PrintScreen)');
+        }
+      });
+
+      const markOrientationChange = () => {
+        viewportState.orientationChangedAt = Date.now();
+      };
+      window.addEventListener('orientationchange', markOrientationChange);
+      if (window.screen && window.screen.orientation && window.screen.orientation.addEventListener) {
+        window.screen.orientation.addEventListener('change', markOrientationChange);
+      }
+
+      window.addEventListener('resize', () => {
+        if (!isActivePhase()) return;
+        const vp = runViewportCheck();
+        if (vp.violation) {
+          applyPrivacyBlur(true);
+          triggerViolation(vp.reason);
         }
       });
 
       // 1. Tab switch or window minimized to taskbar (Universal: mobile & desktop)
       document.addEventListener('visibilitychange', () => {
         if (isActivePhase() && document.hidden) {
+          applyPrivacyBlur(true);
           triggerViolation('สลับแท็บ หรือย่อเบราว์เซอร์ไปที่แถบงาน (Visibility Hidden)');
         }
       });
@@ -698,16 +868,17 @@
       // 2. Page hidden / switched away
       window.addEventListener('pagehide', () => {
         if (isActivePhase()) {
+          applyPrivacyBlur(true);
           triggerViolation('หน้าต่างถูกปิด หรือสลับแอป (Page Hide)');
         }
       });
 
-      // 3. Application focus lost (Alt-Tab, opening another window on top)
+      // 3. Strict Application Focus Loss (Alt-Tab, iPad Slide Over ChatGPT/AI, floating overlays)
+      // Do NOT exempt focused INPUT/TEXTAREA, otherwise Slide Over while typing bypasses blur.
       window.addEventListener('blur', () => {
         if (!isActivePhase()) return;
-        // Ignore blur when an input is actively focused (virtual keyboard or touch interaction)
-        if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-        triggerViolation('หน้าต่างหลุดโฟกัส / สลับโปรแกรม (Window Blur)');
+        applyPrivacyBlur(true);
+        triggerViolation('หน้าต่างหลุดโฟกัส / แตะแอปอื่นหรือ Slide Over (Window Blur)');
       });
 
       // 4. Periodic Watchdog (Heartbeat check every 500ms)
@@ -715,7 +886,19 @@
       guardInterval = setInterval(() => {
         if (!isActivePhase()) return;
         if (document.hidden) {
+          applyPrivacyBlur(true);
           triggerViolation('สลับแท็บ หรือย่อเบราว์เซอร์ (Visibility Hidden)');
+          return;
+        }
+        if (typeof document.hasFocus === 'function' && !document.hasFocus()) {
+          applyPrivacyBlur(true);
+          triggerViolation('หน้าต่างหลุดโฟกัส / เปิดแอปซ้อนทับ (Focus Lost)');
+          return;
+        }
+        const vp = runViewportCheck();
+        if (vp.violation) {
+          applyPrivacyBlur(true);
+          triggerViolation(vp.reason);
         }
       }, 500);
     }
@@ -726,27 +909,38 @@
 
     function triggerViolation(reason) {
       if (engine.handleViolation(reason)) {
+        applyPrivacyBlur(true);
         showLockoutModal(engine.getState());
       }
     }
 
     function showLockoutModal(state) {
+      applyPrivacyBlur(true);
       document.getElementById('lockout-reason').innerText = state.lastViolationReason || 'ออกจากโหมดปลอดภัย';
       document.getElementById('lockout-time').innerText = state.lastViolationTime || '-';
       document.getElementById('lockout-count').innerText = state.incidentLogs.length;
       document.getElementById('master-pin-input').value = '';
       document.getElementById('pin-error-msg').classList.add('hidden');
       document.getElementById('lockout-modal').classList.remove('hidden');
-      if (canvas) canvas.style.filter = 'blur(16px)';
     }
 
     document.getElementById('btn-unlock-pin').onclick = async () => {
+      const pinErrEl = document.getElementById('pin-error-msg');
+      pinErrEl.classList.add('hidden');
+      const vp = runViewportCheck();
+      if (vp.violation) {
+        pinErrEl.innerText = '❌ กรุณาปิดโหมดแบ่งครึ่งจอ (Split View) ให้เต็มจอก่อนปลดล็อก';
+        pinErrEl.classList.remove('hidden');
+        return;
+      }
       const res = await engine.unlockWithPin(document.getElementById('master-pin-input').value);
       if (res.ok) {
+        resetViewportBaseline();
         document.getElementById('lockout-modal').classList.add('hidden');
-        if (canvas) canvas.style.filter = 'none';
+        applyPrivacyBlur(false);
       } else {
-        document.getElementById('pin-error-msg').classList.remove('hidden');
+        pinErrEl.innerText = '❌ รหัสปลดล็อกไม่ถูกต้อง';
+        pinErrEl.classList.remove('hidden');
       }
     };
 
@@ -1040,6 +1234,8 @@
       isSubmitting = true;
       clearInterval(timerInterval);
       clearInterval(guardInterval);
+      clearInterval(watermarkInterval);
+      applyPrivacyBlur(false);
       const retryBtn = document.getElementById('btn-retry-submit');
       if (retryBtn) retryBtn.disabled = true;
 

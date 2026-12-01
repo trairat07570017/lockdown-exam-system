@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { detectIPadDevice, evaluateViewportIntegrity } from '../js/lockdown_guards.mjs';
+
+test('detectIPadDevice identifies iPad and iPadOS Macintosh-touch UAs without matching desktop Mac', () => {
+  assert.equal(detectIPadDevice({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+    maxTouchPoints: 5
+  }), true);
+  assert.equal(detectIPadDevice({
+    userAgent: 'Mozilla/5.0 (iPad; CPU OS 16_0 like Mac OS X)',
+    maxTouchPoints: 5
+  }), true);
+  assert.equal(detectIPadDevice({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+    maxTouchPoints: 0
+  }), false);
+  assert.equal(detectIPadDevice({
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    maxTouchPoints: 0
+  }), false);
+});
+
+test('ignores iPad virtual keyboard height shrinkage in both portrait and landscape', () => {
+  // Portrait iPad keyboard opens: height drops from 1180 to 620 (< width 820)
+  const portraitKb = evaluateViewportIntegrity({
+    innerWidth: 820,
+    innerHeight: 620,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'portrait-primary',
+    isIPad: true,
+    lastWidth: 820,
+    lastOrientation: 'portrait',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 1000
+  });
+  assert.equal(portraitKb.violation, false);
+
+  // Landscape iPad keyboard opens: height drops from 820 to 380
+  const landscapeKb = evaluateViewportIntegrity({
+    innerWidth: 1180,
+    innerHeight: 380,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 1000
+  });
+  assert.equal(landscapeKb.violation, false);
+});
+
+test('allows legitimate iPad rotation and browser zoom', () => {
+  const rotateToPortrait = evaluateViewportIntegrity({
+    innerWidth: 820,
+    innerHeight: 1100,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'portrait-primary',
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    orientationChangedAt: 950,
+    nowMs: 1100
+  });
+  assert.equal(rotateToPortrait.violation, false);
+
+  const browserZoom = evaluateViewportIntegrity({
+    innerWidth: 960,
+    innerHeight: 600,
+    availWidth: 1280,
+    availHeight: 800,
+    isIPad: false,
+    lastWidth: 1280,
+    lastOrientation: 'landscape',
+    lastDpr: 1,
+    dpr: 1.33,
+    nowMs: 2000
+  });
+  assert.equal(browserZoom.violation, false);
+});
+
+test('detects iPad Split View (50/50, 2/3, initial split) and desktop window shrink', () => {
+  // 50/50 Split View in landscape
+  const splitHalf = evaluateViewportIntegrity({
+    innerWidth: 585,
+    innerHeight: 820,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 3000
+  });
+  assert.equal(splitHalf.violation, true);
+
+  // 2/3 Split View in landscape (780 < 1180 * 0.85)
+  const splitTwoThirds = evaluateViewportIntegrity({
+    innerWidth: 780,
+    innerHeight: 820,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 3000
+  });
+  assert.equal(splitTwoThirds.violation, true);
+
+  // Already in Split View when exam starts
+  const initialSplit = evaluateViewportIntegrity({
+    innerWidth: 500,
+    innerHeight: 1180,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'portrait-primary',
+    isIPad: true,
+    lastWidth: 500,
+    lastOrientation: 'portrait',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 100
+  });
+  assert.equal(initialSplit.violation, true);
+
+  // Desktop window shrunk horizontally
+  const desktopShrink = evaluateViewportIntegrity({
+    innerWidth: 640,
+    innerHeight: 800,
+    availWidth: 1280,
+    availHeight: 800,
+    isIPad: false,
+    lastWidth: 1280,
+    lastOrientation: 'landscape',
+    lastDpr: 1,
+    dpr: 1,
+    nowMs: 5000
+  });
+  assert.equal(desktopShrink.violation, true);
+});
