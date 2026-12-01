@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectIPadDevice, evaluateViewportIntegrity } from '../js/lockdown_guards.mjs';
+import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity } from '../js/lockdown_guards.mjs';
+
+test('detectInAppBrowser blocks LINE and social WebViews while allowing Safari/Chrome', () => {
+  assert.deepEqual(
+    detectInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.1.0'),
+    { blocked: true, appName: 'LINE' }
+  );
+  assert.deepEqual(
+    detectInAppBrowser('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 [FBAN/FBIOS;FBAV/440.0]'),
+    { blocked: true, appName: 'Facebook / Messenger' }
+  );
+  assert.deepEqual(
+    detectInAppBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'),
+    { blocked: false, appName: '' }
+  );
+});
 
 test('detectIPadDevice identifies iPad and iPadOS Macintosh-touch UAs without matching desktop Mac', () => {
   assert.equal(detectIPadDevice({

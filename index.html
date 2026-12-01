@@ -84,6 +84,31 @@
   <!-- Watermark Overlay -->
   <div id="watermark-layer" class="hidden"></div>
 
+  <!-- 0. IN-APP BROWSER BLOCKER (Prevents LINE / Social WebView bypass) -->
+  <div id="inapp-browser-blocker" class="hidden min-h-screen flex items-center justify-center p-4 bg-rose-950/95">
+    <div class="bg-white rounded-2xl shadow-2xl border-4 border-rose-500 max-w-md w-full p-7 text-center space-y-4">
+      <div class="w-16 h-16 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto text-3xl font-bold">🚫</div>
+      <h2 class="text-xl font-bold text-rose-700">ไม่อนุญาตให้ทำข้อสอบในแอป <span id="inapp-name">LINE</span></h2>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        เพื่อความปลอดภัยและป้องกันการสลับแชต ระบบไม่อนุญาตให้เปิดข้อสอบภายในเบราว์เซอร์ของแอป <b id="inapp-name-inline">LINE</b> กรุณาเปิดลิงก์นี้ใน <b>Safari (บน iPad/iPhone)</b> หรือ <b>Google Chrome</b> เท่านั้น
+      </p>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-left text-xs text-amber-900 space-y-1">
+        <div class="font-bold">วิธีเปิดเข้าสอบที่ถูกต้อง:</div>
+        <div>1. กดปุ่ม <b>"เปิดใน Safari / เบราว์เซอร์ภายนอก"</b> ด้านล่าง (หรือกดไอคอน <b>⋮ / ↗</b> มุมขวาบนแล้วเลือก <i>Open in Safari / Chrome</i>)</div>
+        <div>2. ห้ามกดย้อนกลับมาทำข้อสอบในหน้าต่าง LINE</div>
+      </div>
+      <div class="space-y-2 pt-1">
+        <a id="btn-open-external-browser" href="#" class="block w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow text-sm">
+          ↗ เปิดใน Safari / เบราว์เซอร์ภายนอก
+        </a>
+        <button type="button" id="btn-copy-exam-link" class="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs border border-slate-300">
+          📋 คัดลอกลิงก์ไปวางใน Safari / Chrome
+        </button>
+        <p id="copy-link-status" class="hidden text-xs text-emerald-600 font-semibold">✓ คัดลอกลิงก์แล้ว กรุณานำไปเปิดใน Safari / Chrome</p>
+      </div>
+    </div>
+  </div>
+
   <!-- 1. LOGIN SCREEN -->
   <div id="login-screen" class="min-h-screen flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-8 relative overflow-hidden">
@@ -388,12 +413,42 @@
     import { createExamEngine, sha256Hex } from './js/exam_engine.mjs';
     import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs';
     import { EXAM_SETS } from './js/exam_sets.mjs';
-    import { detectIPadDevice, evaluateViewportIntegrity, getOrientationBucket } from './js/lockdown_guards.mjs';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket } from './js/lockdown_guards.mjs';
 
-    // LINE In-App Browser Auto-Handoff: If opened inside LINE, force external browser for lockdown compliance
-    if (/Line\//i.test(navigator.userAgent) && !window.location.search.includes('openExternalBrowser=1')) {
-      const sep = window.location.href.includes('?') ? '&' : '?';
-      window.location.href = window.location.href + sep + 'openExternalBrowser=1';
+    const inAppInfo = detectInAppBrowser(navigator.userAgent);
+    const urlParams = new URLSearchParams(window.location.search);
+
+    function activateInAppBlocker() {
+      ['login-screen', 'agreement-screen', 'exam-screen', 'result-screen', 'lockout-modal', 'watermark-layer'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+      document.getElementById('inapp-name').innerText = inAppInfo.appName;
+      document.getElementById('inapp-name-inline').innerText = inAppInfo.appName;
+      const cleanUrl = `${location.origin}${location.pathname}`;
+      const handoffUrl = `${cleanUrl}?openExternalBrowser=1`;
+      document.getElementById('btn-open-external-browser').href = handoffUrl;
+      document.getElementById('btn-copy-exam-link').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(cleanUrl);
+          document.getElementById('copy-link-status').classList.remove('hidden');
+        } catch {
+          prompt('คัดลอกลิงก์นี้ไปเปิดใน Safari / Chrome:', cleanUrl);
+        }
+      };
+      document.getElementById('inapp-browser-blocker').classList.remove('hidden');
+    }
+
+    if (inAppInfo.blocked) {
+      activateInAppBlocker();
+      if (inAppInfo.appName === 'LINE' && !urlParams.has('openExternalBrowser')) {
+        const sep = window.location.href.includes('?') ? '&' : '?';
+        window.location.replace(window.location.href + sep + 'openExternalBrowser=1');
+      }
+    } else if (urlParams.has('openExternalBrowser') && window.history && window.history.replaceState) {
+      urlParams.delete('openExternalBrowser');
+      const qs = urlParams.toString();
+      window.history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : ''));
     }
 
     const gasUrl = getSavedGasUrl();
@@ -404,8 +459,7 @@
     modeBadge.innerHTML = '<span class="text-emerald-600 font-semibold">● เชื่อมต่อระบบสอบ Google Apps Script เรียบร้อย</span>';
 
     // Reset / Clear cache trigger via URL (e.g. ?reset=1 or ?clear=1)
-    const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.has('reset') || urlParams.has('clear')) {
+    if (!inAppInfo.blocked && (urlParams.has('reset') || urlParams.has('clear'))) {
       localStorage.clear();
       sessionStorage.clear();
       window.location.replace(window.location.pathname);
@@ -1507,18 +1561,22 @@
     }
 
     // Boot: run after all declarations/listeners are initialized to prevent TDZ errors
-    const savedActiveExamId = findSavedActiveExamId();
-    const restoredOnBoot = savedActiveExamId ? await initEngine(savedActiveExamId) : false;
-    if (!restoredOnBoot) {
-      showLoginStep1(false);
-      if (kickedMsg) {
-        const errBoxBoot = document.getElementById('login-error');
-        if (errBoxBoot) {
-          errBoxBoot.innerText = '⚠️ ' + kickedMsg;
-          errBoxBoot.classList.remove('hidden');
-        }
-        if (window.history && window.history.replaceState) {
-          window.history.replaceState(null, '', window.location.pathname);
+    if (inAppInfo.blocked) {
+      activateInAppBlocker();
+    } else {
+      const savedActiveExamId = findSavedActiveExamId();
+      const restoredOnBoot = savedActiveExamId ? await initEngine(savedActiveExamId) : false;
+      if (!restoredOnBoot) {
+        showLoginStep1(false);
+        if (kickedMsg) {
+          const errBoxBoot = document.getElementById('login-error');
+          if (errBoxBoot) {
+            errBoxBoot.innerText = '⚠️ ' + kickedMsg;
+            errBoxBoot.classList.remove('hidden');
+          }
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, '', window.location.pathname);
+          }
         }
       }
     }

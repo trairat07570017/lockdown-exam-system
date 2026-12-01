@@ -4,6 +4,16 @@
  * virtual keyboard height changes, legitimate orientation changes, and zoom.
  */
 
+export function detectInAppBrowser(userAgent = '') {
+  const ua = String(userAgent || '');
+  if (/Line\//i.test(ua)) return { blocked: true, appName: 'LINE' };
+  if (/FBAN|FBAV|FB_IAB/i.test(ua)) return { blocked: true, appName: 'Facebook / Messenger' };
+  if (/Instagram/i.test(ua)) return { blocked: true, appName: 'Instagram' };
+  if (/MicroMessenger/i.test(ua)) return { blocked: true, appName: 'WeChat' };
+  if (/BytedanceWebview|TikTok/i.test(ua)) return { blocked: true, appName: 'TikTok' };
+  return { blocked: false, appName: '' };
+}
+
 export function detectIPadDevice({ userAgent = '', maxTouchPoints = 0 } = {}) {
   if (/iPad/i.test(userAgent)) return true;
   // iPadOS 13+ Safari reports Macintosh in UA with multi-touch support
