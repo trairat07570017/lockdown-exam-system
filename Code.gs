@@ -129,6 +129,7 @@ function doPost(e) {
     if (action === "verifyTeacherPin") return handleVerifyTeacherPin(data);
     if (action === "resetStudentSession") return handleResetStudentSession(data);
     if (action === "getSubmissions") return handleGetSubmissions(data);
+    if (action === "getSubmissionImages") return handleGetSubmissionImages(data);
     if (action === "saveGrade") return handleSaveGrade(data);
 
     return jsonResponse({ ok: false, error: "Unknown action: " + action });
@@ -1216,6 +1217,7 @@ function handleGetSubmissions(data) {
 
   const rows = resSheet.getDataRange().getValues();
   const filterExamId = data.examId ? String(data.examId) : null;
+  const includeImages = data.includeImages === true;
   const submissions = [];
 
   for (let i = 1; i < rows.length; i++) {
@@ -1225,13 +1227,15 @@ function handleGetSubmissions(data) {
 
     const fileIdsMap = safeJsonParse(row[14], {});
     const canvasImagesBase64 = {};
-    for (let qIdx in fileIdsMap) {
-      try {
-        const file = DriveApp.getFileById(fileIdsMap[qIdx]);
-        const b64 = Utilities.base64Encode(file.getBlob().getBytes());
-        canvasImagesBase64[qIdx] = "data:image/png;base64," + b64;
-      } catch (e) {
-        // Ignore missing deleted file
+    if (includeImages) {
+      for (let qIdx in fileIdsMap) {
+        try {
+          const file = DriveApp.getFileById(fileIdsMap[qIdx]);
+          const b64 = Utilities.base64Encode(file.getBlob().getBytes());
+          canvasImagesBase64[qIdx] = "data:image/png;base64," + b64;
+        } catch (e) {
+          // Ignore missing deleted file
+        }
       }
     }
 
@@ -1253,6 +1257,7 @@ function handleGetSubmissions(data) {
       incidentText: String(row[11] || ""),
       driveUrl: String(row[12] || ""),
       answers: safeJsonParse(row[13], {}),
+      imageFileIds: fileIdsMap,
       canvasImages: canvasImagesBase64,
       rubricScores: safeJsonParse(row[15], {}),
       teacherComment: String(row[16] || "")
@@ -1260,6 +1265,49 @@ function handleGetSubmissions(data) {
   }
 
   return jsonResponse({ ok: true, submissions: submissions.reverse() });
+}
+
+function handleGetSubmissionImages(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
+
+  const submissionId = String(data.submissionId || "").trim();
+  if (!submissionId) return jsonResponse({ ok: false, error: "ไม่ระบุ submissionId" });
+
+  const resSheet = ss.getSheetByName(SHEET_RESULTS);
+  if (!resSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตผลการสอบ" });
+
+  const rows = resSheet.getDataRange().getValues();
+  let fileIdsMap = null;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]) === submissionId) {
+      fileIdsMap = safeJsonParse(rows[i][14], {});
+      break;
+    }
+  }
+  if (!fileIdsMap) {
+    return jsonResponse({ ok: false, error: "ไม่พบรายการส่งข้อสอบ" });
+  }
+
+  const filterList = Array.isArray(data.questionIndices) ? data.questionIndices.map(String) : null;
+  const canvasImagesBase64 = {};
+  for (let qIdx in fileIdsMap) {
+    if (filterList && filterList.indexOf(String(qIdx)) === -1) continue;
+    try {
+      const file = DriveApp.getFileById(fileIdsMap[qIdx]);
+      const b64 = Utilities.base64Encode(file.getBlob().getBytes());
+      canvasImagesBase64[qIdx] = "data:image/png;base64," + b64;
+    } catch (e) {
+      // Ignore missing deleted file
+    }
+  }
+
+  return jsonResponse({
+    ok: true,
+    submissionId: submissionId,
+    canvasImages: canvasImagesBase64
+  });
 }
 
 function handleSaveGrade(data) {

@@ -355,10 +355,10 @@
   </div>
 
   <script type="module">
-    import { sha256Hex } from './js/exam_engine.mjs';
-    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs';
-    import { EXAM_SETS } from './js/exam_sets.mjs';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs';
+    import { sha256Hex } from './js/exam_engine.mjs?v=20261201-5';
+    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261201-5';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-5';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261201-5';
 
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
@@ -367,11 +367,14 @@
     let liveCatalog = [];
     let liveAvailableRooms = [];
     let liveExamSets = { ...EXAM_SETS };
+    let catalogReadyPromise = Promise.resolve();
     let editingQuestions = [];
     let activeEditorTab = 'visual';
     let submissions = [];
     let rosterStudents = [];
     let selectedSub = null;
+    const cachedSubmissionImages = new Map();
+    let activeImageFetchToken = 0;
     // Holds active Red Pen canvas editors per question index
     let redPenEditors = {};
     let currentRubricScores = {};
@@ -459,7 +462,8 @@
       document.getElementById('session-exam-filter').onchange = loadRosterSessions;
       document.getElementById('session-room-filter').onchange = renderRosterSessions;
 
-      await loadExamCatalogForTeacher();
+      catalogReadyPromise = loadExamCatalogForTeacher();
+      await Promise.all([catalogReadyPromise, loadSubmissions()]);
 
       document.getElementById('btn-force-logout-all').onclick = async () => {
         const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
@@ -525,8 +529,6 @@
           alert('❌ เกิดข้อผิดพลาด: ' + e.message);
         }
       };
-
-      await loadSubmissions();
     }
 
     function syncExamFilterDropdowns() {
@@ -1248,7 +1250,14 @@
 
       try {
         const res = await transport.getSubmissions(examFilter, currentTeacherPin);
-        submissions = res.submissions || [];
+        submissions = (res.submissions || []).map((sub) => {
+          const cached = cachedSubmissionImages.get(sub.submissionId);
+          const mergedImgs = { ...(cached || {}), ...(sub.canvasImages || {}) };
+          if (Object.keys(mergedImgs).length > 0) {
+            cachedSubmissionImages.set(sub.submissionId, mergedImgs);
+          }
+          return { ...sub, canvasImages: mergedImgs };
+        });
         document.getElementById('sub-count').innerText = submissions.length;
         renderSubmissionsList();
       } catch (err) {
@@ -1290,7 +1299,7 @@
       });
     }
 
-    function selectSubmission(sub) {
+    async function selectSubmission(sub) {
       selectedSub = sub;
       redPenEditors = {};
       currentRubricScores = { ...(sub.rubricScores || {}) };
@@ -1299,6 +1308,11 @@
       document.getElementById('empty-selection').classList.add('hidden');
       document.getElementById('student-detail-panel').classList.remove('hidden');
       document.getElementById('save-status-msg').innerText = '';
+
+      if (!liveExamSets[sub.examId] && catalogReadyPromise) {
+        try { await catalogReadyPromise; } catch {}
+      }
+      if (!selectedSub || selectedSub.submissionId !== sub.submissionId) return;
 
       const examSet = liveExamSets[sub.examId] || EXAM_SETS[sub.examId] || { id: sub.examId, title: sub.examId, questions: [] };
       document.getElementById('det-student-name').innerText = `${sub.student.name} (${sub.student.id} - ${sub.student.classroom})`;
@@ -1318,8 +1332,50 @@
         incBox.innerHTML = '✓ <b>ประวัติดีเยี่ยม:</b> ไม่พบการสลับแท็บ ย่อจอ หรือหลุดโฟกัสระหว่างสอบ';
       }
 
-      renderGradingQuestions(examSet, sub);
+      const missingIndices = [];
+      (examSet.questions || []).forEach((q, idx) => {
+        if (q.type === 'mcq') return;
+        const hasImg = (sub.annotatedImages && sub.annotatedImages[idx]) || (sub.canvasImages && sub.canvasImages[idx]);
+        if (!hasImg && sub.imageFileIds && sub.imageFileIds[idx]) {
+          missingIndices.push(idx);
+        }
+      });
+
+      renderGradingQuestions(examSet, sub, new Set(missingIndices));
       updateScoreSummary(examSet, sub);
+
+      if (missingIndices.length > 0 && typeof transport.getSubmissionImages === 'function') {
+        const token = ++activeImageFetchToken;
+        transport.getSubmissionImages({
+          submissionId: sub.submissionId,
+          questionIndices: missingIndices,
+          teacherPin: currentTeacherPin
+        }).then((imgRes) => {
+          if (!imgRes || !imgRes.ok || !imgRes.canvasImages) return;
+          const merged = { ...(cachedSubmissionImages.get(sub.submissionId) || {}), ...(sub.canvasImages || {}), ...imgRes.canvasImages };
+          sub.canvasImages = merged;
+          cachedSubmissionImages.set(sub.submissionId, merged);
+          if (token !== activeImageFetchToken || !selectedSub || selectedSub.submissionId !== sub.submissionId) return;
+          missingIndices.forEach((idx) => {
+            const slot = document.getElementById(`bg-slot-${idx}`);
+            if (!slot) return;
+            const url = (sub.annotatedImages && sub.annotatedImages[idx]) || merged[idx];
+            if (url) {
+              slot.innerHTML = `<img id="bg-img-${idx}" src="${url}" class="w-full h-full object-contain pointer-events-none select-none">`;
+            } else {
+              slot.innerHTML = `<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`;
+            }
+          });
+        }).catch(() => {
+          if (token !== activeImageFetchToken || !selectedSub || selectedSub.submissionId !== sub.submissionId) return;
+          missingIndices.forEach((idx) => {
+            const slot = document.getElementById(`bg-slot-${idx}`);
+            if (slot) {
+              slot.innerHTML = `<div class="w-full h-full flex items-center justify-center text-xs text-rose-400 pointer-events-none">โหลดภาพลายมือไม่สำเร็จ กรุณาลองกดรีเฟรช</div>`;
+            }
+          });
+        });
+      }
     }
 
     function updateScoreSummary(examSet, sub) {
@@ -1329,7 +1385,7 @@
       document.getElementById('det-total-score').innerText = `${calc.totalScore} / ${calc.totalMax}`;
     }
 
-    function renderGradingQuestions(examSet, sub) {
+    function renderGradingQuestions(examSet, sub, pendingImageSet = new Set()) {
       const container = document.getElementById('grading-questions-container');
       container.innerHTML = '';
 
@@ -1386,10 +1442,14 @@
             </div>
           </div>
           <div class="relative bg-white border border-slate-300 rounded-xl overflow-hidden h-[340px]">
-            ${studentImgUrl
-              ? `<img id="bg-img-${idx}" src="${studentImgUrl}" class="absolute inset-0 w-full h-full object-contain pointer-events-none select-none">`
-              : `<div class="absolute inset-0 flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`
-            }
+            <div id="bg-slot-${idx}" class="absolute inset-0 w-full h-full pointer-events-none select-none">
+              ${studentImgUrl
+                ? `<img id="bg-img-${idx}" src="${studentImgUrl}" class="w-full h-full object-contain pointer-events-none select-none">`
+                : pendingImageSet.has(idx)
+                  ? `<div class="w-full h-full flex items-center justify-center text-xs text-indigo-500 font-medium animate-pulse pointer-events-none">⏳ กำลังโหลดภาพลายมือนักเรียนจาก Google Drive...</div>`
+                  : `<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`
+              }
+            </div>
             <canvas id="red-pen-canvas-${idx}" class="absolute inset-0 w-full h-full cursor-crosshair"></canvas>
           </div>
         `;

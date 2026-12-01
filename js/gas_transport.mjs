@@ -540,6 +540,26 @@ export function createGasTransport({
       };
     },
 
+    async getSubmissionImages({ submissionId, questionIndices = null, teacherPin = '' } = {}) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'getSubmissionImages', submissionId, questionIndices, teacherPin });
+      }
+      const all = loadDemoSubmissions();
+      const sub = all.find((s) => s.submissionId === submissionId);
+      if (!sub) {
+        return { ok: false, error: 'ไม่พบรายการส่งข้อสอบ' };
+      }
+      const allImgs = sub.canvasImages || {};
+      const filtered = {};
+      const filterSet = Array.isArray(questionIndices) ? new Set(questionIndices.map(String)) : null;
+      for (const k of Object.keys(allImgs)) {
+        if (!filterSet || filterSet.has(String(k))) {
+          filtered[k] = allImgs[k];
+        }
+      }
+      return { ok: true, demoMode: true, submissionId, canvasImages: filtered };
+    },
+
     async saveGrade({ submissionId, rubricScores, teacherComment, annotatedImages, examId, teacherPin = '' }) {
       if (gasUrl && fetcher) {
         return await postToGas({

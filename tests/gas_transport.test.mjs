@@ -77,6 +77,13 @@ test('demo mode handles full lifecycle: blind student submission (no scores leak
   assert.equal(subs.submissions[0].student.name, 'ชูใจ');
   assert.equal(subs.submissions[0].mcqScore, 1);
 
+  const lazyImgs = await transport.getSubmissionImages({
+    submissionId: subs.submissions[0].submissionId,
+    questionIndices: [1]
+  });
+  assert.equal(lazyImgs.ok, true);
+  assert.equal(lazyImgs.canvasImages[1], 'data:image/png;base64,iVBORw0KGgoAAAANS');
+
   // Teacher grades constructed Q2 (4.5 pts)
   const gradeRes = await transport.saveGrade({
     submissionId: subs.submissions[0].submissionId,
