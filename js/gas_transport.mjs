@@ -148,6 +148,19 @@ export function createGasTransport({
       tokens[studentId] = token;
       saveDemoTokens(tokens);
 
+      const examObj = examSets[examId] || Object.values(examSets)[0] || null;
+      const sanitizedExam = examObj ? {
+        id: examObj.id,
+        title: examObj.title,
+        subject: examObj.subject,
+        durationSeconds: examObj.durationSeconds || 3000,
+        totalPoints: examObj.totalPoints || 0,
+        questions: (examObj.questions || []).map((q) => {
+          const { correctChoice, ...rest } = q;
+          return rest;
+        })
+      } : null;
+
       return {
         ok: true,
         sessionToken: token,
@@ -155,8 +168,65 @@ export function createGasTransport({
           id: studentId,
           name: studentName || `นักเรียน ${studentId}`,
           classroom: classroom || 'ม.4/1'
-        }
+        },
+        examSet: sanitizedExam
       };
+    },
+
+    async getExamCatalog({ teacherPin = '', includeExamSets = false } = {}) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'getExamCatalog', teacherPin, includeExamSets });
+      }
+      const exams = Object.values(examSets).map((ex) => ({
+        id: ex.id,
+        title: ex.title || ex.id,
+        subject: ex.subject || '',
+        durationSeconds: ex.durationSeconds || 3000,
+        durationMinutes: Math.round((ex.durationSeconds || 3000) / 60),
+        isOpen: true,
+        examPin: teacherPin ? defaultExamPin : undefined,
+        proctorPin: teacherPin ? '' : undefined,
+        hasDriveFile: true
+      }));
+      const out = { ok: true, exams };
+      if (teacherPin && includeExamSets) out.examSets = { ...examSets };
+      return out;
+    },
+
+    async saveExamSet({
+      teacherPin = '',
+      examId,
+      examPin = '',
+      proctorPin = '',
+      isOpen = true,
+      title = '',
+      subject = '',
+      durationMinutes = 50,
+      examJson = null
+    }) {
+      if (gasUrl && fetcher) {
+        return await postToGas({
+          action: 'saveExamSet',
+          teacherPin,
+          examId,
+          examPin,
+          proctorPin,
+          isOpen,
+          title,
+          subject,
+          durationMinutes,
+          examJson
+        });
+      }
+      if (examJson) {
+        const parsed = typeof examJson === 'string' ? JSON.parse(examJson) : structuredClone(examJson);
+        parsed.id = examId;
+        if (title) parsed.title = title;
+        if (subject) parsed.subject = subject;
+        if (durationMinutes > 0) parsed.durationSeconds = durationMinutes * 60;
+        examSets[examId] = parsed;
+      }
+      return { ok: true, examId, message: `บันทึกชุดข้อสอบ ${examId} ในโหมดทดสอบเรียบร้อยแล้ว` };
     },
 
     async submitExam(payload) {
@@ -166,11 +236,10 @@ export function createGasTransport({
       };
 
       if (gasUrl && fetcher) {
+        // Server grades MCQ from Drive JSON; client does NOT send mcqScore and receives NO scores back
         return await postToGas({
           action: 'submitExam',
-          ...payload,
-          mcqScore: grading.mcqScore,
-          mcqMax: grading.mcqMax
+          ...payload
         });
       }
 
@@ -219,8 +288,7 @@ export function createGasTransport({
         ok: true,
         demoMode: true,
         submissionId: record.submissionId,
-        grading,
-        message: 'บันทึกข้อมูลในโหมดทดสอบ (Local) เรียบร้อยแล้ว สามารถเปิดหน้า teacher.html เพื่อตรวจด้วยปากกาแดงได้ทันที'
+        message: 'ส่งข้อสอบเรียบร้อยแล้ว (โหมดทดสอบ Local)'
       };
     },
 

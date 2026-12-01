@@ -8,6 +8,7 @@
  */
 
 const FOLDER_NAME = "ระบบสอบออนไลน์_ลายมือวิธีทำ";
+const EXAM_BANK_FOLDER_NAME = "คลังข้อสอบออนไลน์_JSON";
 const SHEET_CONFIG = "ตั้งค่าข้อสอบ";
 const SHEET_ROSTER = "รายชื่อนักเรียน";
 const SHEET_TEACHERS = "รหัสครู";
@@ -23,10 +24,19 @@ function initialSetup() {
   let cfgSheet = ss.getSheetByName(SHEET_CONFIG);
   if (!cfgSheet) {
     cfgSheet = ss.insertSheet(SHEET_CONFIG);
-    cfgSheet.appendRow(["รหัสชุดข้อสอบ (examId)", "รหัสเข้าสอบ (Exam PIN)", "เปิดรับคำตอบ (TRUE/FALSE)", "รหัสปลดล็อกหน้าจอ (Proctor PIN)"]);
-    cfgSheet.appendRow(["quiz_m4_1", "", true, ""]);
-    cfgSheet.appendRow(["midterm_m4", "", true, ""]);
-    cfgSheet.getRange(1, 1, 1, 4).setFontWeight("bold").setBackground("#dbeafe");
+    cfgSheet.appendRow([
+      "รหัสชุดข้อสอบ (examId)",
+      "รหัสเข้าสอบ (Exam PIN)",
+      "เปิดรับคำตอบ (TRUE/FALSE)",
+      "รหัสปลดล็อกหน้าจอ (Proctor PIN)",
+      "Drive File ID (JSON ข้อสอบ)",
+      "ชื่อชุดข้อสอบ (Title)",
+      "รายวิชา (Subject)",
+      "เวลา (นาที)"
+    ]);
+    cfgSheet.getRange(1, 1, 1, 8).setFontWeight("bold").setBackground("#dbeafe");
+  } else {
+    ensureConfigColumns(cfgSheet);
   }
 
   // 2. ชีตรหัสครู (แยกเฉพาะสำหรับการเข้าพอร์ทัลครูและคุมสอบ)
@@ -105,6 +115,8 @@ function doPost(e) {
     const action = data.action || "submitExam";
 
     if (action === "login") return handleLogin(data);
+    if (action === "getExamCatalog") return handleGetExamCatalog(data);
+    if (action === "saveExamSet") return handleSaveExamSet(data);
     if (action === "studentLogout") return handleStudentLogout(data);
     if (action === "checkSession") return handleCheckSession(data);
     if (action === "forceLogoutStudent") return handleForceLogoutStudent(data);
@@ -467,15 +479,336 @@ function handleGetRosterStatus(data) {
   return jsonResponse({ ok: true, students: list });
 }
 
+function ensureConfigColumns(cfgSheet) {
+  if (!cfgSheet) return;
+  const headers = [
+    "รหัสชุดข้อสอบ (examId)",
+    "รหัสเข้าสอบ (Exam PIN)",
+    "เปิดรับคำตอบ (TRUE/FALSE)",
+    "รหัสปลดล็อกหน้าจอ (Proctor PIN)",
+    "Drive File ID (JSON ข้อสอบ)",
+    "ชื่อชุดข้อสอบ (Title)",
+    "รายวิชา (Subject)",
+    "เวลา (นาที)"
+  ];
+  const lastCol = cfgSheet.getLastColumn();
+  if (lastCol < 8) {
+    for (let c = Math.max(1, lastCol + 1); c <= 8; c++) {
+      cfgSheet.getRange(1, c).setValue(headers[c - 1]).setFontWeight("bold").setBackground("#dbeafe");
+    }
+  }
+}
+
+function getOrCreateExamBankFolder() {
+  const folders = DriveApp.getFoldersByName(EXAM_BANK_FOLDER_NAME);
+  return folders.hasNext() ? folders.next() : DriveApp.createFolder(EXAM_BANK_FOLDER_NAME);
+}
+
+function findFileInFolderRecursive(folder, fileName) {
+  if (!folder) return null;
+  const files = folder.getFilesByName(fileName);
+  if (files.hasNext()) return files.next();
+  const subs = folder.getFolders();
+  while (subs.hasNext()) {
+    const found = findFileInFolderRecursive(subs.next(), fileName);
+    if (found) return found;
+  }
+  return null;
+}
+
+function findExamJsonFile(cfgSheet, examId, rowIndexOpt, fileIdOpt) {
+  const cleanId = String(examId || "").trim();
+  const explicitId = String(fileIdOpt || "").trim();
+  if (explicitId) {
+    try {
+      return DriveApp.getFileById(explicitId);
+    } catch (e) {
+      // Fall back to searching folder by filename
+    }
+  }
+  const folder = getOrCreateExamBankFolder();
+  const found = findFileInFolderRecursive(folder, cleanId + ".json");
+  if (found && cfgSheet && rowIndexOpt > 1) {
+    ensureConfigColumns(cfgSheet);
+    cfgSheet.getRange(rowIndexOpt, 5).setValue(found.getId());
+  }
+  return found;
+}
+
+function loadExamObject(cfgSheet, examId, rowIndexOpt, fileIdOpt) {
+  const file = findExamJsonFile(cfgSheet, examId, rowIndexOpt, fileIdOpt);
+  if (!file) return null;
+  try {
+    const parsed = JSON.parse(file.getBlob().getDataAsString("UTF-8"));
+    if (!parsed || !Array.isArray(parsed.questions)) return null;
+    if (!parsed.id) parsed.id = examId;
+    return { file: file, examObj: parsed };
+  } catch (e) {
+    return null;
+  }
+}
+
+function sanitizeExamForStudent(examObj) {
+  const questions = (examObj.questions || []).map((q, idx) => {
+    const cleanQ = {
+      id: q.id !== undefined ? q.id : idx + 1,
+      type: q.type === "mcq" ? "mcq" : "constructed",
+      points: Number(q.points || 0),
+      isPisa: Boolean(q.isPisa),
+      promptHtml: String(q.promptHtml || "")
+    };
+    if (q.title) cleanQ.title = String(q.title);
+    if (cleanQ.type === "mcq") {
+      cleanQ.choices = (q.choices || []).map(ch => ({
+        id: String(ch.id || ""),
+        label: String(ch.label || "")
+      }));
+    } else {
+      if (q.answerHint) cleanQ.answerHint = String(q.answerHint);
+      cleanQ.requiresCanvas = q.requiresCanvas !== false;
+    }
+    return cleanQ;
+  });
+  return {
+    id: String(examObj.id || ""),
+    title: String(examObj.title || examObj.id || ""),
+    subject: String(examObj.subject || ""),
+    durationSeconds: Number(examObj.durationSeconds || 3000),
+    totalPoints: Number(examObj.totalPoints || questions.reduce((s, q) => s + Number(q.points || 0), 0)),
+    questions: questions
+  };
+}
+
+function gradeMcqOnServer(examObj, answers) {
+  if (!examObj || !Array.isArray(examObj.questions)) return 0;
+  let score = 0;
+  const ansMap = answers || {};
+  for (let i = 0; i < examObj.questions.length; i++) {
+    const q = examObj.questions[i];
+    if (q && q.type === "mcq" && q.correctChoice) {
+      const a = ansMap[i] || ansMap[String(i)] || {};
+      if (String(a.choiceId || "").trim() === String(q.correctChoice).trim()) {
+        score += Number(q.points || 0);
+      }
+    }
+  }
+  return Math.round(score * 100) / 100;
+}
+
+function handleGetExamCatalog(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const isTeacher = Boolean(data.teacherPin);
+  if (isTeacher) {
+    const auth = verifyTeacherAccess(ss, data.teacherPin);
+    if (!auth.ok) return jsonResponse(auth);
+  }
+  if (!cfgSheet) {
+    return jsonResponse({ ok: true, exams: [], examSets: isTeacher ? {} : undefined });
+  }
+
+  const rows = cfgSheet.getDataRange().getValues();
+  const exams = [];
+  const examSets = {};
+
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const id = String(r[0] || "").trim();
+    if (!id) continue;
+    // Skip legacy MASTER_PIN helper row if present
+    const upper = id.toUpperCase();
+    if (upper === "MASTER_PIN" || upper === "MASTER PIN" || upper === "รหัสปลดล็อก" || upper === "PROCTOR_PIN") continue;
+
+    const isOpen = !(r[2] === false || String(r[2]).toUpperCase() === "FALSE");
+    if (!isTeacher && !isOpen) continue;
+
+    const fileId = String(r[4] || "").trim();
+    let title = String(r[5] || "").trim();
+    let subject = String(r[6] || "").trim();
+    let durationMinutes = Number(r[7] || 0);
+    let loaded = null;
+
+    if (!title || !subject || !durationMinutes || (isTeacher && data.includeExamSets)) {
+      loaded = loadExamObject(cfgSheet, id, i + 1, fileId);
+      if (loaded && loaded.examObj) {
+        if (!title) title = String(loaded.examObj.title || id);
+        if (!subject) subject = String(loaded.examObj.subject || "");
+        if (!durationMinutes && loaded.examObj.durationSeconds) {
+          durationMinutes = Math.round(Number(loaded.examObj.durationSeconds) / 60);
+        }
+        if (isTeacher && data.includeExamSets) {
+          examSets[id] = loaded.examObj;
+        }
+      }
+    }
+
+    const item = {
+      id: id,
+      title: title || id,
+      subject: subject || "",
+      durationSeconds: (durationMinutes > 0 ? durationMinutes : 50) * 60,
+      durationMinutes: durationMinutes > 0 ? durationMinutes : 50,
+      isOpen: isOpen
+    };
+
+    if (isTeacher) {
+      item.examPin = String(r[1] || "").trim();
+      item.proctorPin = String(r[3] || "").trim();
+      item.driveFileId = (loaded && loaded.file ? loaded.file.getId() : fileId) || "";
+      item.hasDriveFile = Boolean(item.driveFileId);
+    }
+
+    exams.push(item);
+  }
+
+  const out = { ok: true, exams: exams };
+  if (isTeacher && data.includeExamSets) {
+    out.examSets = examSets;
+  }
+  return jsonResponse(out);
+}
+
+function handleSaveExamSet(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
+
+  let cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  if (!cfgSheet) {
+    initialSetup();
+    cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  }
+  ensureConfigColumns(cfgSheet);
+
+  const examId = String(data.examId || "").trim();
+  if (!examId || !/^[a-zA-Z0-9_-]+$/.test(examId)) {
+    return jsonResponse({ ok: false, error: "รหัสชุดข้อสอบ (examId) ต้องใช้เฉพาะตัวอักษรภาษาอังกฤษ ตัวเลข _ หรือ - เท่านั้น" });
+  }
+
+  const examPin = String(data.examPin || "").trim();
+  const proctorPin = String(data.proctorPin || "").trim();
+  const isOpen = data.isOpen !== false && String(data.isOpen).toUpperCase() !== "FALSE";
+  let title = String(data.title || "").trim();
+  let subject = String(data.subject || "").trim();
+  let durationMinutes = Number(data.durationMinutes || 0);
+
+  const rows = cfgSheet.getDataRange().getValues();
+  let targetRowIdx = -1;
+  let existingFileId = "";
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim() === examId) {
+      targetRowIdx = i + 1;
+      existingFileId = String(rows[i][4] || "").trim();
+      break;
+    }
+  }
+
+  let savedFileId = existingFileId;
+  if (data.examJson) {
+    let parsed;
+    try {
+      parsed = typeof data.examJson === "string" ? JSON.parse(data.examJson) : data.examJson;
+    } catch (e) {
+      return jsonResponse({ ok: false, error: "รูปแบบไฟล์ JSON ไม่ถูกต้อง: " + e.toString() });
+    }
+    if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+      return jsonResponse({ ok: false, error: "ไฟล์ JSON ต้องมี array ของ questions อย่างน้อย 1 ข้อ" });
+    }
+    for (let i = 0; i < parsed.questions.length; i++) {
+      const q = parsed.questions[i];
+      if (!q.promptHtml) {
+        return jsonResponse({ ok: false, error: `ข้อที่ ${i + 1} ขาดฟิลด์ promptHtml` });
+      }
+      if (q.type === "mcq") {
+        if (!Array.isArray(q.choices) || q.choices.length < 2 || !q.correctChoice) {
+          return jsonResponse({ ok: false, error: `ข้อปรนัยข้อที่ ${i + 1} ต้องมี choices และ correctChoice` });
+        }
+      }
+    }
+
+    parsed.id = examId;
+    if (title) parsed.title = title;
+    else title = String(parsed.title || examId);
+
+    if (subject) parsed.subject = subject;
+    else subject = String(parsed.subject || "");
+
+    if (durationMinutes > 0) parsed.durationSeconds = durationMinutes * 60;
+    else if (parsed.durationSeconds) durationMinutes = Math.round(Number(parsed.durationSeconds) / 60);
+    else {
+      durationMinutes = 50;
+      parsed.durationSeconds = 3000;
+    }
+
+    parsed.totalPoints = parsed.questions.reduce((s, q) => s + Number(q.points || 0), 0);
+    const jsonContent = JSON.stringify(parsed, null, 2);
+
+    let file = null;
+    if (existingFileId) {
+      try {
+        file = DriveApp.getFileById(existingFileId);
+        file.setName(examId + ".json");
+        file.setContent(jsonContent);
+      } catch (e) {
+        file = null;
+      }
+    }
+    if (!file) {
+      const folder = getOrCreateExamBankFolder();
+      const existingByName = findFileInFolderRecursive(folder, examId + ".json");
+      if (existingByName) {
+        file = existingByName;
+        file.setContent(jsonContent);
+      } else {
+        file = folder.createFile(examId + ".json", jsonContent, MimeType.PLAIN_TEXT);
+      }
+    }
+    savedFileId = file.getId();
+  }
+
+  if (!savedFileId) {
+    const foundExisting = findExamJsonFile(cfgSheet, examId, targetRowIdx, existingFileId);
+    if (foundExisting) savedFileId = foundExisting.getId();
+  }
+
+  if (!savedFileId) {
+    return jsonResponse({ ok: false, error: "กรุณาเลือกอัปโหลดไฟล์ .json ของชุดข้อสอบนี้ด้วยครับ" });
+  }
+
+  if (!durationMinutes || durationMinutes <= 0) durationMinutes = 50;
+  if (!title) title = examId;
+
+  const rowValues = [examId, examPin, isOpen, proctorPin, savedFileId, title, subject, durationMinutes];
+  if (targetRowIdx > 0) {
+    cfgSheet.getRange(targetRowIdx, 1, 1, 8).setValues([rowValues]);
+  } else {
+    cfgSheet.appendRow(rowValues);
+  }
+
+  return jsonResponse({
+    ok: true,
+    examId: examId,
+    driveFileId: savedFileId,
+    message: `บันทึกชุดข้อสอบ ${examId} และอัปโหลดไฟล์ JSON ลง Google Drive เรียบร้อยแล้ว`
+  });
+}
+
 function handleLogin(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
 
-  const examId = String(data.examId || "quiz_m4_1").trim();
+  const examId = String(data.examId || "").trim();
   const studentId = String(data.studentId || "").trim();
   const password = String(data.password || "").trim();
   const examPin = String(data.examPin || "").trim();
+
+  if (!examId) {
+    return jsonResponse({ ok: false, error: "กรุณาเลือกชุดข้อสอบ" });
+  }
+
+  let foundRowIdx = -1;
+  let foundFileId = "";
 
   // ตรวจสอบ Exam PIN
   if (cfgSheet) {
@@ -484,16 +817,19 @@ function handleLogin(data) {
     for (let i = 1; i < cfgRows.length; i++) {
       if (String(cfgRows[i][0]).trim() === examId) {
         foundExam = cfgRows[i];
+        foundRowIdx = i + 1;
+        foundFileId = String(cfgRows[i][4] || "").trim();
         break;
       }
     }
-    if (foundExam) {
-      if (foundExam[2] === false || String(foundExam[2]).toUpperCase() === "FALSE") {
-        return jsonResponse({ ok: false, error: "ชุดข้อสอบนี้ยังไม่เปิดให้เข้าสอบ" });
-      }
-      if (String(foundExam[1]).trim() !== examPin) {
-        return jsonResponse({ ok: false, error: "รหัสเข้าสอบ (Exam PIN) ไม่ถูกต้อง" });
-      }
+    if (!foundExam) {
+      return jsonResponse({ ok: false, error: `ไม่พบรหัสชุดข้อสอบ "${examId}" ในชีต "${SHEET_CONFIG}"` });
+    }
+    if (foundExam[2] === false || String(foundExam[2]).toUpperCase() === "FALSE") {
+      return jsonResponse({ ok: false, error: "ชุดข้อสอบนี้ยังไม่เปิดให้เข้าสอบ" });
+    }
+    if (String(foundExam[1]).trim() !== examPin) {
+      return jsonResponse({ ok: false, error: "รหัสเข้าสอบ (Exam PIN) ไม่ถูกต้อง" });
     }
   }
 
@@ -503,6 +839,15 @@ function handleLogin(data) {
     return jsonResponse({
       ok: false,
       error: `ยังไม่ได้ตั้งค่ารหัสปลดล็อกหน้าจอสอบ (Proctor PIN) ในชีต "${SHEET_CONFIG}" คอลัมน์ D กรุณาติดต่อครูผู้สอน`
+    });
+  }
+
+  // โหลดข้อสอบจาก Google Drive (ก่อนสร้าง Session Token เพื่อให้แน่ใจว่ามีข้อสอบพร้อมสอบ)
+  const loadedExam = loadExamObject(cfgSheet, examId, foundRowIdx, foundFileId);
+  if (!loadedExam || !loadedExam.examObj) {
+    return jsonResponse({
+      ok: false,
+      error: `ไม่พบไฟล์ข้อสอบ JSON สำหรับชุด "${examId}" ใน Google Drive กรุณาแจ้งครูผู้สอนอัปโหลดข้อสอบก่อน`
     });
   }
 
@@ -567,12 +912,14 @@ function handleLogin(data) {
     ok: true,
     sessionToken: newToken,
     student: studentInfo,
-    masterPinHash: masterPinHash
+    masterPinHash: masterPinHash,
+    examSet: sanitizeExamForStudent(loadedExam.examObj)
   });
 }
 
 function handleSubmitExam(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   let resSheet = ss.getSheetByName(SHEET_RESULTS);
   if (!resSheet) {
@@ -624,7 +971,23 @@ function handleSubmitExam(data) {
   const submissionId = "sub_" + new Date().getTime() + "_" + studentId;
   const incidents = data.incidentLogs || [];
   const incidentStr = incidents.map(inc => `[${inc.time}] ข้อ ${inc.question}: ${inc.reason}`).join("\n");
-  const mcqScore = Number(data.mcqScore || 0);
+
+  // ตรวจคะแนนปรนัยฝั่งเซิร์ฟเวอร์เท่านั้น (ไม่เชื่อค่าที่ส่งมาจากเครื่องนักเรียน)
+  const submitExamId = String(data.examId || "").trim();
+  let submitFileId = "";
+  let submitRowIdx = -1;
+  if (cfgSheet && submitExamId) {
+    const cfgRows = cfgSheet.getDataRange().getValues();
+    for (let i = 1; i < cfgRows.length; i++) {
+      if (String(cfgRows[i][0] || "").trim() === submitExamId) {
+        submitRowIdx = i + 1;
+        submitFileId = String(cfgRows[i][4] || "").trim();
+        break;
+      }
+    }
+  }
+  const loadedForGrading = submitExamId ? loadExamObject(cfgSheet, submitExamId, submitRowIdx, submitFileId) : null;
+  const mcqScore = loadedForGrading ? gradeMcqOnServer(loadedForGrading.examObj, data.answers) : 0;
 
   resSheet.appendRow([
     submissionId,

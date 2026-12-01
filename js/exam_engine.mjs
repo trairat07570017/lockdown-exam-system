@@ -27,6 +27,7 @@ export function createExamEngine({
       sessionToken: null,
       phase: 'LOGIN', // LOGIN | AGREEMENT | ACTIVE | LOCKED | SUBMITTING | SUBMITTED
       student: { id: '', name: '', classroom: '' },
+      examSet: null,
       remainingSeconds: duration,
       currentQIndex: 0,
       answers: {},
@@ -108,6 +109,7 @@ export function createExamEngine({
             ...prev,
             sessionToken: res.sessionToken,
             student: res.student,
+            examSet: res.examSet || prev.examSet || null,
             masterPinHash: res.masterPinHash || prev.masterPinHash || null
           };
           if (state.phase === 'LOGIN') state.phase = 'AGREEMENT';
@@ -119,9 +121,11 @@ export function createExamEngine({
       }
     }
 
-    state = createInitialState(examId, durationSeconds);
+    const initialDuration = (res.examSet && res.examSet.durationSeconds) ? Number(res.examSet.durationSeconds) : durationSeconds;
+    state = createInitialState(examId, initialDuration);
     state.sessionToken = res.sessionToken;
     state.student = res.student;
+    if (res.examSet) state.examSet = res.examSet;
     if (res.masterPinHash) state.masterPinHash = res.masterPinHash;
     state.phase = 'AGREEMENT';
     persist();

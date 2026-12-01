@@ -12,9 +12,34 @@ function createFakeStorage() {
   };
 }
 
-test('demo mode handles full lifecycle: login, MCQ auto-grading, submission storage, and teacher rubric saveGrade', async () => {
+test('demo mode handles full lifecycle: blind student submission (no scores leaked) and teacher rubric saveGrade', async () => {
   const storage = createFakeStorage();
-  const transport = createGasTransport({ examSets: EXAM_SETS, storage });
+  const customExamSets = {
+    midterm_m4: {
+      id: 'midterm_m4',
+      title: 'Test Exam',
+      subject: 'Math',
+      durationSeconds: 3000,
+      questions: [
+        {
+          id: 1,
+          type: 'mcq',
+          points: 1,
+          promptHtml: 'Q1',
+          choices: [{ id: 'ก', label: 'A' }, { id: 'ข', label: 'B' }],
+          correctChoice: 'ข'
+        },
+        {
+          id: 2,
+          type: 'constructed',
+          points: 5,
+          promptHtml: 'Q2',
+          requiresCanvas: true
+        }
+      ]
+    }
+  };
+  const transport = createGasTransport({ examSets: customExamSets, storage });
 
   assert.equal(transport.isDemoMode(), true);
 
@@ -26,34 +51,39 @@ test('demo mode handles full lifecycle: login, MCQ auto-grading, submission stor
     classroom: 'ม.4/1'
   });
   assert.equal(loginRes.ok, true);
+  // Student examSet must NOT contain correctChoice
+  assert.equal(loginRes.examSet.questions[0].correctChoice, undefined);
 
-  // Student answers Q1 (correct 'ข') and Q16 (constructed)
+  // Student answers Q1 (correct 'ข') and Q2 (constructed)
   const subRes = await transport.submitExam({
     examId: 'midterm_m4',
     sessionToken: loginRes.sessionToken,
     student: loginRes.student,
     answers: {
       0: { choiceId: 'ข' },
-      15: { textValue: '{4}' }
+      1: { textValue: '{4}' }
     },
     incidentLogs: [{ time: '10:05:00', reason: 'Blur', question: 2 }],
-    canvasImages: { 15: 'data:image/png;base64,iVBORw0KGgoAAAANS' }
+    canvasImages: { 1: 'data:image/png;base64,iVBORw0KGgoAAAANS' }
   });
 
   assert.equal(subRes.ok, true);
-  assert.equal(subRes.grading.mcqScore, 1);
+  // Blind grading: student response MUST NOT expose grading/mcqScore
+  assert.equal(subRes.grading, undefined);
+  assert.equal(subRes.mcqScore, undefined);
 
   const subs = await transport.getSubmissions('midterm_m4');
   assert.equal(subs.submissions.length, 1);
   assert.equal(subs.submissions[0].student.name, 'ชูใจ');
+  assert.equal(subs.submissions[0].mcqScore, 1);
 
-  // Teacher grades constructed Q16 (2.5 pts) and Q17 (2 pts)
+  // Teacher grades constructed Q2 (4.5 pts)
   const gradeRes = await transport.saveGrade({
     submissionId: subs.submissions[0].submissionId,
     examId: 'midterm_m4',
-    rubricScores: { 15: 2.5, 16: 2 },
+    rubricScores: { 1: 4.5 },
     teacherComment: 'แสดงวิธีทำครบถ้วนดีมาก',
-    annotatedImages: { 15: 'data:image/png;base64,RED_PEN_OVERLAY' }
+    annotatedImages: { 1: 'data:image/png;base64,RED_PEN_OVERLAY' }
   });
 
   assert.equal(gradeRes.ok, true);
@@ -61,6 +91,36 @@ test('demo mode handles full lifecycle: login, MCQ auto-grading, submission stor
   assert.equal(gradeRes.submission.constructedScore, 4.5);
   assert.equal(gradeRes.submission.totalScore, 5.5);
   assert.equal(gradeRes.submission.gradingStatus, 'GRADED');
+});
+
+test('saveExamSet & getExamCatalog manage dynamic exam sets without leaking keys to students', async () => {
+  const storage = createFakeStorage();
+  const examSets = {};
+  const transport = createGasTransport({ examSets, storage });
+
+  await transport.saveExamSet({
+    teacherPin: 'T1',
+    examId: 'quiz_m5_1',
+    examPin: '1234',
+    proctorPin: '8888',
+    isOpen: true,
+    title: 'Complex Numbers Quiz',
+    subject: 'ค32202',
+    durationMinutes: 45,
+    examJson: {
+      questions: [
+        { id: 1, type: 'mcq', points: 2, promptHtml: '$i^2 = ?$', choices: [{ id: 'ก', label: '-1' }, { id: 'ข', label: '1' }], correctChoice: 'ก' }
+      ]
+    }
+  });
+
+  const studentCat = await transport.getExamCatalog();
+  assert.equal(studentCat.exams.length, 1);
+  assert.equal(studentCat.exams[0].id, 'quiz_m5_1');
+  assert.equal(studentCat.examSets, undefined);
+
+  const teacherCat = await transport.getExamCatalog({ teacherPin: 'T1', includeExamSets: true });
+  assert.equal(teacherCat.examSets.quiz_m5_1.questions[0].correctChoice, 'ก');
 });
 
 test('live GAS mode sends POST JSON with text/plain header to avoid CORS preflight', async () => {

@@ -101,8 +101,7 @@
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">เลือกชุดข้อสอบ</label>
           <select id="select-exam-set" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
-            <option value="quiz_m4_1">แบบทดสอบย่อย ม.4 (10 ข้อ อัตนัย + PISA 3 ข้อ)</option>
-            <option value="midterm_m4">ข้อสอบกลางภาค ม.4 (15 ปรนัย + 2 อัตนัย)</option>
+            <option value="">กำลังโหลดรายชื่อชุดข้อสอบ...</option>
           </select>
         </div>
 
@@ -392,11 +391,8 @@
       window.location.replace(window.location.pathname);
     }
     const selectEl = document.getElementById('select-exam-set');
-    if (urlParams.get('exam') && EXAM_SETS[urlParams.get('exam')]) {
-      selectEl.value = urlParams.get('exam');
-    }
-
-    let currentExamSet = EXAM_SETS[selectEl.value];
+    let catalogMap = { ...EXAM_SETS };
+    let currentExamSet = Object.values(EXAM_SETS)[0] || { id: '', title: '', subject: '', durationSeconds: 3000, questions: [] };
     let engine = null;
     let timerInterval = null;
     let guardInterval = null;
@@ -422,8 +418,26 @@
       orientationChangedAt: 0
     };
 
+    function findSavedActiveExamId() {
+      const prefix = 'lockdown_exam_state_active_student_';
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) {
+          return k.slice(prefix.length);
+        }
+      }
+      return '';
+    }
+
     async function initEngine(examId) {
-      currentExamSet = EXAM_SETS[examId] || EXAM_SETS.quiz_m4_1;
+      if (!examId) return false;
+      currentExamSet = catalogMap[examId] || EXAM_SETS[examId] || {
+        id: examId,
+        title: examId,
+        subject: '',
+        durationSeconds: 3000,
+        questions: []
+      };
       engine = createExamEngine({
         examId: currentExamSet.id,
         durationSeconds: currentExamSet.durationSeconds,
@@ -434,6 +448,9 @@
       // Attempt restoring previous session (e.g. F5 refresh recovery & anti-bypass)
       if (engine.restoreSession()) {
         const st = engine.getState();
+        if (st.examSet && Array.isArray(st.examSet.questions) && st.examSet.questions.length > 0) {
+          currentExamSet = st.examSet;
+        }
         if (st.phase === 'ACTIVE' || st.phase === 'LOCKED') {
           enterExamUI(st);
           if (st.phase === 'LOCKED') {
@@ -451,8 +468,43 @@
       return false;
     }
 
-    // Boot
-    await initEngine(selectEl.value);
+    async function loadExamCatalogDropdown() {
+      try {
+        const res = await transport.getExamCatalog();
+        const exams = (res && res.ok && Array.isArray(res.exams)) ? res.exams : [];
+        selectEl.innerHTML = '';
+        if (exams.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.innerText = 'ยังไม่มีชุดข้อสอบที่เปิดสอบในขณะนี้';
+          selectEl.appendChild(opt);
+          document.getElementById('btn-login-submit').disabled = true;
+          return;
+        }
+        document.getElementById('btn-login-submit').disabled = false;
+        exams.forEach((ex) => {
+          catalogMap[ex.id] = { ...(catalogMap[ex.id] || {}), ...ex, questions: (catalogMap[ex.id] && catalogMap[ex.id].questions) || [] };
+          const opt = document.createElement('option');
+          opt.value = ex.id;
+          opt.innerText = ex.title || ex.id;
+          selectEl.appendChild(opt);
+        });
+        const requestedExam = urlParams.get('exam');
+        if (requestedExam && catalogMap[requestedExam]) {
+          selectEl.value = requestedExam;
+        }
+        await initEngine(selectEl.value);
+      } catch (err) {
+        selectEl.innerHTML = '<option value="">โหลดรายชื่อชุดข้อสอบไม่สำเร็จ (ลองรีเฟรช)</option>';
+      }
+    }
+
+    // Boot: first try restoring any saved active/locked session offline-first
+    const savedActiveExamId = findSavedActiveExamId();
+    const restoredOnBoot = savedActiveExamId ? await initEngine(savedActiveExamId) : false;
+    if (!restoredOnBoot) {
+      await loadExamCatalogDropdown();
+    }
 
     selectEl.addEventListener('change', async () => {
       await initEngine(selectEl.value);
@@ -483,6 +535,11 @@
       errBox.classList.add('hidden');
 
       const examId = selectEl.value;
+      if (!examId) {
+        errBox.innerText = 'กรุณาเลือกชุดข้อสอบที่เปิดให้เข้าสอบ';
+        errBox.classList.remove('hidden');
+        return;
+      }
       if (!engine || engine.getState().examId !== examId) {
         await initEngine(examId);
       }
@@ -505,6 +562,15 @@
         }
 
         const st = engine.getState();
+        if (st.examSet && Array.isArray(st.examSet.questions) && st.examSet.questions.length > 0) {
+          currentExamSet = st.examSet;
+        }
+        if (!currentExamSet || !Array.isArray(currentExamSet.questions) || currentExamSet.questions.length === 0) {
+          errBox.innerText = 'ไม่พบข้อมูลโจทย์ข้อสอบสำหรับชุดนี้ กรุณาแจ้งครูผู้สอน';
+          errBox.classList.remove('hidden');
+          engine.clearSavedSession();
+          return;
+        }
         if (st.phase === 'LOCKED' || st.phase === 'ACTIVE') {
           enterExamUI(st);
           if (st.phase === 'LOCKED') showLockoutModal(st);
@@ -1197,6 +1263,7 @@
       document.getElementById('login-error').classList.add('hidden');
       document.getElementById('result-screen').classList.add('hidden');
       document.getElementById('login-screen').classList.remove('hidden');
+      loadExamCatalogDropdown();
     }
 
     document.getElementById('btn-back-to-login').onclick = () => resetToLoginScreen();

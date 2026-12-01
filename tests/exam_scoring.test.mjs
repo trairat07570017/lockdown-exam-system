@@ -42,21 +42,13 @@ test('auto-grades MCQ questions accurately and sums teacher rubric scores for co
   assert.equal(finalGrade.gradingStatus, 'GRADED');
 });
 
-test('EXAM_SETS data integrity: quiz_m4_1 (10 items, 3 PISA, 20 pts) and midterm_m4 (15 MCQ + 2 Constructed, 20 pts)', () => {
-  const quiz = EXAM_SETS.quiz_m4_1;
-  assert.equal(quiz.questions.length, 10);
-  assert.equal(quiz.questions.filter((q) => q.isPisa).length, 3);
-  assert.equal(quiz.questions.reduce((sum, q) => sum + q.points, 0), 20);
-
-  const midterm = EXAM_SETS.midterm_m4;
-  assert.equal(midterm.questions.length, 17);
-  const mcqs = midterm.questions.filter((q) => q.type === 'mcq');
-  const cons = midterm.questions.filter((q) => q.type === 'constructed');
-  assert.equal(mcqs.length, 15);
-  assert.equal(cons.length, 2);
-  assert.equal(midterm.questions.reduce((sum, q) => sum + q.points, 0), 20);
-  mcqs.forEach((q) => {
-    assert.equal(q.choices.length, 4);
-    assert.ok(q.choices.some((c) => c.id === q.correctChoice), `Q${q.id} correctChoice invalid`);
-  });
+test('EXAM_SETS placeholder contains no real school exam questions/keys and passes structural check', () => {
+  assert.equal(EXAM_SETS.quiz_m4_1, undefined, 'Real quiz_m4_1 must not be stored in public repo');
+  assert.equal(EXAM_SETS.midterm_m4, undefined, 'Real midterm_m4 must not be stored in public repo');
+  const demo = EXAM_SETS.demo_sample_1;
+  assert.ok(demo);
+  assert.equal(demo.questions.length, 2);
+  const mcq = demo.questions.find((q) => q.type === 'mcq');
+  assert.equal(mcq.choices.length, 4);
+  assert.ok(mcq.choices.some((c) => c.id === mcq.correctChoice));
 });

@@ -49,13 +49,14 @@
         <h1 class="font-bold text-lg text-slate-800">👩‍🏫 ตรวจข้อสอบปากกาแดง (Digital Red Pen Grading)</h1>
         <span id="teacher-conn-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold"></span>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2.5 flex-wrap">
         <select id="filter-exam-set" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-medium">
           <option value="">ทุกชุดข้อสอบ</option>
-          <option value="quiz_m4_1">แบบทดสอบย่อย ม.4 (10 ข้อ อัตนัย)</option>
-          <option value="midterm_m4">ข้อสอบกลางภาค ม.4 (15 ปรนัย + 2 อัตนัย)</option>
         </select>
         <button id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรชข้อมูล</button>
+        <button id="btn-open-exam-manager" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-sm">
+          <span>➕</span> เพิ่ม / จัดการชุดข้อสอบ
+        </button>
         <button id="btn-open-session-modal" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold rounded-lg flex items-center gap-1.5">
           <span>👥</span> คุมเซสชัน & สั่งล็อกเอาต์
         </button>
@@ -201,6 +202,107 @@
     </div>
   </div>
 
+  <!-- Modal: Exam Bank Manager (Upload Drive JSON & Configure Exam Settings) -->
+  <div id="exam-manager-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full p-6 flex flex-col max-h-[90vh]">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <div>
+          <h3 class="font-bold text-base text-slate-800 flex items-center gap-2">
+            <span>📚</span> จัดการชุดข้อสอบ & อัปโหลดไฟล์ JSON (เก็บแยกใน Google Drive)
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">ตัวข้อสอบและเฉลยจะถูกเก็บใน Google Drive ของครูโดยไม่เผยแพร่บน GitHub และจะไม่แสดงคะแนนหรือถูก/ผิดให้นักเรียนเห็น</p>
+        </div>
+        <button id="btn-close-exam-manager" class="text-slate-400 hover:text-slate-600 text-lg font-bold p-1">✕</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto space-y-5 pr-1">
+        <!-- Existing Exam Sets Table -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <h4 class="text-xs font-bold text-slate-700 uppercase">ชุดข้อสอบในระบบ (จากชีต "ตั้งค่าข้อสอบ")</h4>
+            <button id="btn-em-new" type="button" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold">+ ล้างฟอร์มสร้างชุดใหม่</button>
+          </div>
+          <div class="border border-slate-200 rounded-xl overflow-hidden">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                <tr>
+                  <th class="p-2.5">รหัส (examId)</th>
+                  <th class="p-2.5">ชื่อชุดข้อสอบ</th>
+                  <th class="p-2.5">Exam PIN / Proctor</th>
+                  <th class="p-2.5">สถานะ</th>
+                  <th class="p-2.5">ไฟล์ Drive</th>
+                  <th class="p-2.5 text-right">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody id="em-catalog-tbody" class="divide-y divide-slate-100">
+                <tr><td colspan="6" class="p-4 text-center text-slate-400">กำลังโหลด...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Add / Edit Form -->
+        <form id="em-form" class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h4 id="em-form-title" class="font-bold text-sm text-slate-800">➕ เพิ่มชุดข้อสอบใหม่ / อัปโหลดไฟล์ JSON</h4>
+            <button type="button" id="btn-em-download-template" class="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg font-semibold">
+              📥 ดาวน์โหลดไฟล์ตัวอย่าง (.json)
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">รหัสชุดข้อสอบ (examId) *</label>
+              <input type="text" id="em-exam-id" required placeholder="เช่น quiz_m5_1 หรือ midterm_m4" class="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono bg-white">
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">ชื่อชุดข้อสอบ (Title)</label>
+              <input type="text" id="em-title" placeholder="ดึงจากไฟล์ JSON อัตโนมัติถ้าเว้นว่าง" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">รายวิชา (Subject)</label>
+              <input type="text" id="em-subject" placeholder="เช่น คณิตศาสตร์เพิ่มเติม ม.5" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Exam PIN (เข้าสอบ) *</label>
+              <input type="text" id="em-exam-pin" required placeholder="เช่น 4567" class="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono bg-white">
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Proctor PIN (ปลดล็อก) *</label>
+              <input type="text" id="em-proctor-pin" required placeholder="เช่น 8899" class="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono bg-white">
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">เวลาสอบ (นาที)</label>
+              <input type="number" id="em-duration-min" min="1" value="50" class="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono bg-white">
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">สถานะเปิดสอบ</label>
+              <select id="em-is-open" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold">
+                <option value="TRUE">เปิดรับคำตอบ (TRUE)</option>
+                <option value="FALSE">ปิดรับคำตอบ (FALSE)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">อัปโหลดไฟล์ข้อสอบ (.json) <span class="text-slate-400 font-normal">(จำเป็นสำหรับชุดใหม่ / เลือกใหม่เมื่อต้องการเปลี่ยนโจทย์)</span></label>
+            <input type="file" id="em-json-file" accept=".json,application/json" class="w-full px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-white">
+            <div id="em-json-preview" class="hidden mt-2 p-2.5 rounded-lg border text-xs"></div>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 pt-2">
+            <button type="submit" id="btn-em-save" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow text-xs">
+              💾 บันทึกชุดข้อสอบ & อัปโหลดขึ้น Drive
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <script type="module">
     import { sha256Hex } from './js/exam_engine.mjs';
     import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs';
@@ -211,6 +313,9 @@
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
 
     let currentTeacherPin = '';
+    let liveCatalog = [];
+    let liveExamSets = { ...EXAM_SETS };
+    let pendingUploadJson = null;
     let submissions = [];
     let rosterStudents = [];
     let selectedSub = null;
@@ -264,15 +369,17 @@
       document.getElementById('filter-exam-set').onchange = loadSubmissions;
       document.getElementById('btn-save-grade').onclick = saveCurrentGrade;
 
-      // Populate session exam filter options from EXAM_SETS
-      const sessionExamFilter = document.getElementById('session-exam-filter');
-      sessionExamFilter.innerHTML = '<option value="ALL">ทุกชุดข้อสอบ</option>';
-      Object.values(EXAM_SETS).forEach((ex) => {
-        const opt = document.createElement('option');
-        opt.value = ex.id;
-        opt.innerText = `${ex.id}`;
-        sessionExamFilter.appendChild(opt);
-      });
+      // Exam Bank Manager modal
+      const examModal = document.getElementById('exam-manager-modal');
+      document.getElementById('btn-open-exam-manager').onclick = () => {
+        examModal.classList.remove('hidden');
+        loadExamCatalogForTeacher();
+      };
+      document.getElementById('btn-close-exam-manager').onclick = () => examModal.classList.add('hidden');
+      document.getElementById('btn-em-new').onclick = resetExamManagerForm;
+      document.getElementById('btn-em-download-template').onclick = downloadTemplateExamJson;
+      document.getElementById('em-json-file').onchange = handleExamJsonFileSelect;
+      document.getElementById('em-form').onsubmit = handleSaveExamSetSubmit;
 
       // Session monitor & force logout modal
       const sessionModal = document.getElementById('session-monitor-modal');
@@ -285,6 +392,8 @@
       document.getElementById('btn-refresh-roster-sessions').onclick = loadRosterSessions;
       document.getElementById('session-exam-filter').onchange = loadRosterSessions;
       document.getElementById('session-room-filter').onchange = renderRosterSessions;
+
+      await loadExamCatalogForTeacher();
 
       document.getElementById('btn-force-logout-all').onclick = async () => {
         const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
@@ -352,6 +461,222 @@
       };
 
       await loadSubmissions();
+    }
+
+    function syncExamFilterDropdowns() {
+      const filterEl = document.getElementById('filter-exam-set');
+      const prevSubFilter = filterEl.value;
+      filterEl.innerHTML = '<option value="">ทุกชุดข้อสอบ</option>';
+      liveCatalog.forEach((ex) => {
+        const opt = document.createElement('option');
+        opt.value = ex.id;
+        opt.innerText = `${ex.id} — ${ex.title}`;
+        filterEl.appendChild(opt);
+      });
+      if ([...filterEl.options].some((o) => o.value === prevSubFilter)) {
+        filterEl.value = prevSubFilter;
+      }
+
+      const sessionExamFilter = document.getElementById('session-exam-filter');
+      const prevSessionFilter = sessionExamFilter.value || 'ALL';
+      sessionExamFilter.innerHTML = '<option value="ALL">ทุกชุดข้อสอบ</option>';
+      liveCatalog.forEach((ex) => {
+        const opt = document.createElement('option');
+        opt.value = ex.id;
+        opt.innerText = ex.id;
+        sessionExamFilter.appendChild(opt);
+      });
+      if ([...sessionExamFilter.options].some((o) => o.value === prevSessionFilter)) {
+        sessionExamFilter.value = prevSessionFilter;
+      }
+    }
+
+    async function loadExamCatalogForTeacher() {
+      try {
+        const res = await transport.getExamCatalog({ teacherPin: currentTeacherPin, includeExamSets: true });
+        if (res && res.ok) {
+          liveCatalog = res.exams || [];
+          liveExamSets = { ...EXAM_SETS, ...(res.examSets || {}) };
+          syncExamFilterDropdowns();
+          renderExamCatalogTable();
+        }
+      } catch (err) {
+        console.error('Failed to load exam catalog:', err);
+      }
+    }
+
+    function renderExamCatalogTable() {
+      const tbody = document.getElementById('em-catalog-tbody');
+      if (!tbody) return;
+      if (liveCatalog.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-400">ยังไม่มีชุดข้อสอบในชีต "ตั้งค่าข้อสอบ"</td></tr>';
+        return;
+      }
+      tbody.innerHTML = '';
+      liveCatalog.forEach((ex) => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50';
+        const statusBadge = ex.isOpen
+          ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">TRUE (เปิด)</span>'
+          : '<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-bold">FALSE (ปิด)</span>';
+        const driveBadge = ex.hasDriveFile
+          ? '<span class="text-emerald-700 font-semibold">✓ มีไฟล์ JSON</span>'
+          : '<span class="text-rose-600 font-semibold">⚠ ยังไม่อัปไฟล์</span>';
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono font-bold text-slate-800">${ex.id}</td>
+          <td class="p-2.5 text-slate-700">${ex.title || '-'}</td>
+          <td class="p-2.5 font-mono text-slate-600">Exam: ${ex.examPin || '-'} | Proctor: ${ex.proctorPin || '-'}</td>
+          <td class="p-2.5">${statusBadge}</td>
+          <td class="p-2.5">${driveBadge}</td>
+          <td class="p-2.5 text-right">
+            <button type="button" class="btn-em-edit px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded font-semibold" data-id="${ex.id}">แก้ไข / อัปไฟล์</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll('.btn-em-edit').forEach((btn) => {
+        btn.onclick = () => {
+          const ex = liveCatalog.find((x) => x.id === btn.getAttribute('data-id'));
+          if (!ex) return;
+          document.getElementById('em-form-title').innerText = `✏️ แก้ไขชุดข้อสอบ: ${ex.id}`;
+          document.getElementById('em-exam-id').value = ex.id;
+          document.getElementById('em-title').value = ex.title || '';
+          document.getElementById('em-subject').value = ex.subject || '';
+          document.getElementById('em-exam-pin').value = ex.examPin || '';
+          document.getElementById('em-proctor-pin').value = ex.proctorPin || '';
+          document.getElementById('em-duration-min').value = ex.durationMinutes || 50;
+          document.getElementById('em-is-open').value = ex.isOpen ? 'TRUE' : 'FALSE';
+          document.getElementById('em-json-file').value = '';
+          pendingUploadJson = null;
+          const prev = document.getElementById('em-json-preview');
+          prev.className = 'mt-2 p-2.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-xs';
+          prev.innerText = ex.hasDriveFile
+            ? 'ℹ ชุดนี้มีไฟล์ JSON บน Drive อยู่แล้ว (เลือกไฟล์ใหม่เฉพาะกรณีต้องการเปลี่ยนโจทย์)'
+            : '⚠ ชุดนี้ยังไม่มีไฟล์ JSON บน Drive กรุณาเลือกไฟล์ .json เพื่ออัปโหลด';
+        };
+      });
+    }
+
+    function resetExamManagerForm() {
+      document.getElementById('em-form-title').innerText = '➕ เพิ่มชุดข้อสอบใหม่ / อัปโหลดไฟล์ JSON';
+      document.getElementById('em-form').reset();
+      document.getElementById('em-duration-min').value = 50;
+      document.getElementById('em-is-open').value = 'TRUE';
+      pendingUploadJson = null;
+      document.getElementById('em-json-preview').classList.add('hidden');
+    }
+
+    function downloadTemplateExamJson() {
+      const template = {
+        id: 'quiz_sample_new',
+        title: 'แบบทดสอบย่อย (ตัวอย่างโครงสร้าง JSON)',
+        subject: 'คณิตศาสตร์เพิ่มเติม',
+        durationSeconds: 3000,
+        questions: [
+          {
+            id: 1,
+            type: 'mcq',
+            points: 1,
+            isPisa: false,
+            promptHtml: 'ตัวอย่างข้อปรนัย: ค่าของ $2^3 + 1$ เท่ากับข้อใด',
+            choices: [
+              { id: 'ก', label: '$7$' },
+              { id: 'ข', label: '$8$' },
+              { id: 'ค', label: '$9$' },
+              { id: 'ง', label: '$10$' }
+            ],
+            correctChoice: 'ค'
+          },
+          {
+            id: 2,
+            type: 'constructed',
+            points: 2,
+            isPisa: false,
+            promptHtml: 'ตัวอย่างข้ออัตนัย: จงแก้สมการ $\\log_2(x) = 3$',
+            answerHint: 'เช่น {a}',
+            requiresCanvas: true
+          }
+        ]
+      };
+      const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'exam_template.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    async function handleExamJsonFileSelect(e) {
+      const file = e.target.files && e.target.files[0];
+      const preview = document.getElementById('em-json-preview');
+      pendingUploadJson = null;
+      if (!file) {
+        preview.classList.add('hidden');
+        return;
+      }
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+          throw new Error('ไฟล์ต้องมี array ของ questions อย่างน้อย 1 ข้อ');
+        }
+        const mcqCount = parsed.questions.filter((q) => q.type === 'mcq').length;
+        const conCount = parsed.questions.length - mcqCount;
+        const totalPts = parsed.questions.reduce((s, q) => s + Number(q.points || 0), 0);
+
+        if (!document.getElementById('em-exam-id').value.trim() && parsed.id) {
+          document.getElementById('em-exam-id').value = parsed.id;
+        }
+        if (!document.getElementById('em-title').value.trim() && parsed.title) {
+          document.getElementById('em-title').value = parsed.title;
+        }
+        if (!document.getElementById('em-subject').value.trim() && parsed.subject) {
+          document.getElementById('em-subject').value = parsed.subject;
+        }
+        if (parsed.durationSeconds) {
+          document.getElementById('em-duration-min').value = Math.max(1, Math.round(Number(parsed.durationSeconds) / 60));
+        }
+
+        pendingUploadJson = parsed;
+        preview.className = 'mt-2 p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs';
+        preview.innerText = `✓ ไฟล์ถูกต้อง: ทั้งหมด ${parsed.questions.length} ข้อ (ปรนัย ${mcqCount} ข้อ / อัตนัย ${conCount} ข้อ) • คะแนนรวม ${totalPts} คะแนน`;
+      } catch (err) {
+        preview.className = 'mt-2 p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs';
+        preview.innerText = '❌ ไฟล์ JSON ไม่ถูกต้อง: ' + err.message;
+      }
+    }
+
+    async function handleSaveExamSetSubmit(e) {
+      e.preventDefault();
+      const btn = document.getElementById('btn-em-save');
+      btn.disabled = true;
+      btn.innerText = 'กำลังบันทึกและอัปโหลด...';
+      try {
+        const res = await transport.saveExamSet({
+          teacherPin: currentTeacherPin,
+          examId: document.getElementById('em-exam-id').value.trim(),
+          title: document.getElementById('em-title').value.trim(),
+          subject: document.getElementById('em-subject').value.trim(),
+          examPin: document.getElementById('em-exam-pin').value.trim(),
+          proctorPin: document.getElementById('em-proctor-pin').value.trim(),
+          durationMinutes: Number(document.getElementById('em-duration-min').value || 50),
+          isOpen: document.getElementById('em-is-open').value === 'TRUE',
+          examJson: pendingUploadJson
+        });
+        if (res.ok) {
+          alert('✓ ' + (res.message || 'บันทึกชุดข้อสอบสำเร็จ'));
+          resetExamManagerForm();
+          await loadExamCatalogForTeacher();
+        } else {
+          alert('❌ ' + (res.error || 'บันทึกไม่สำเร็จ'));
+        }
+      } catch (err) {
+        alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '💾 บันทึกชุดข้อสอบ & อัปโหลดขึ้น Drive';
+      }
     }
 
     function extractRoomName(rawClassroom) {
@@ -540,7 +865,7 @@
       document.getElementById('student-detail-panel').classList.remove('hidden');
       document.getElementById('save-status-msg').innerText = '';
 
-      const examSet = EXAM_SETS[sub.examId] || EXAM_SETS.quiz_m4_1;
+      const examSet = liveExamSets[sub.examId] || EXAM_SETS[sub.examId] || { id: sub.examId, title: sub.examId, questions: [] };
       document.getElementById('det-student-name').innerText = `${sub.student.name} (${sub.student.id} - ${sub.student.classroom})`;
       document.getElementById('det-exam-meta').innerText = `ชุดข้อสอบ: ${examSet.title} • ส่งเมื่อ: ${new Date(sub.submittedAt).toLocaleString('th-TH')}`;
       document.getElementById('teacher-comment-input').value = sub.teacherComment || '';
