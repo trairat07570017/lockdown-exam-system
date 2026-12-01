@@ -150,7 +150,11 @@
       <!-- Filter & Bulk Action Toolbar -->
       <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div class="flex items-center gap-2 flex-wrap">
-          <label for="session-room-filter" class="font-semibold text-slate-700">เลือกห้องเรียน:</label>
+          <label for="session-exam-filter" class="font-semibold text-slate-700">ชุดข้อสอบ:</label>
+          <select id="session-exam-filter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-700">
+            <option value="ALL">ทุกชุดข้อสอบ</option>
+          </select>
+          <label for="session-room-filter" class="font-semibold text-slate-700">ห้อง:</label>
           <select id="session-room-filter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-700">
             <option value="ALL">ทุกห้องเรียน</option>
           </select>
@@ -260,6 +264,16 @@
       document.getElementById('filter-exam-set').onchange = loadSubmissions;
       document.getElementById('btn-save-grade').onclick = saveCurrentGrade;
 
+      // Populate session exam filter options from EXAM_SETS
+      const sessionExamFilter = document.getElementById('session-exam-filter');
+      sessionExamFilter.innerHTML = '<option value="ALL">ทุกชุดข้อสอบ</option>';
+      Object.values(EXAM_SETS).forEach((ex) => {
+        const opt = document.createElement('option');
+        opt.value = ex.id;
+        opt.innerText = `${ex.id}`;
+        sessionExamFilter.appendChild(opt);
+      });
+
       // Session monitor & force logout modal
       const sessionModal = document.getElementById('session-monitor-modal');
       document.getElementById('btn-open-session-modal').onclick = () => {
@@ -269,23 +283,27 @@
       document.getElementById('btn-close-session-modal').onclick = () => sessionModal.classList.add('hidden');
       document.getElementById('btn-close-session-modal-footer').onclick = () => sessionModal.classList.add('hidden');
       document.getElementById('btn-refresh-roster-sessions').onclick = loadRosterSessions;
+      document.getElementById('session-exam-filter').onchange = loadRosterSessions;
       document.getElementById('session-room-filter').onchange = renderRosterSessions;
 
       document.getElementById('btn-force-logout-all').onclick = async () => {
         const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
-        const scopeText = roomFilter === 'ALL' ? 'ทุกห้องเรียน (ทั้งชีต)' : `เฉพาะห้อง ${roomFilter}`;
-        const activeCount = getFilteredRoster(roomFilter).filter(s => s.isOnline || s.status === 'กำลังสอบอยู่').length;
+        const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
+        const scopeText = `${roomFilter === 'ALL' ? 'ทุกห้องเรียน' : `เฉพาะห้อง ${roomFilter}`} • ${examFilter === 'ALL' ? 'ทุกชุดข้อสอบ' : `ชุด ${examFilter}`}`;
+        const activeCount = getFilteredRoster(roomFilter).filter((s) =>
+          s.isOnline && (examFilter === 'ALL' || !s.activeExamId || s.activeExamId === examFilter)
+        ).length;
         if (activeCount === 0) {
           alert(`ไม่มีนักเรียนที่กำลังสอบอยู่ใน ${scopeText} ครับ`);
           return;
         }
-        if (!confirm(`ยืนยันสั่งล็อกเอาต์นักเรียนที่กำลังสอบอยู่ทั้งหมด (${scopeText}) จำนวน ${activeCount} คน ใช่หรือไม่?\n\n(สถานะผู้ที่ส่งข้อสอบเสร็จแล้วจะยังคงเดิม)`)) return;
+        if (!confirm(`ยืนยันสั่งล็อกเอาต์นักเรียนที่กำลังสอบอยู่ทั้งหมด (${scopeText}) จำนวน ${activeCount} คน ใช่หรือไม่?\n\n(ประวัติผู้ที่ส่งข้อสอบแล้วจะยังคงเดิม)`)) return;
 
         const btn = document.getElementById('btn-force-logout-all');
         btn.disabled = true;
         btn.innerText = 'กำลังสั่งล็อกเอาต์...';
         try {
-          const r = await transport.forceLogoutAll({ teacherPin: currentTeacherPin, classroomFilter: roomFilter });
+          const r = await transport.forceLogoutAll({ teacherPin: currentTeacherPin, classroomFilter: roomFilter, examId: examFilter });
           alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
         } catch (err) {
           alert('❌ เกิดข้อผิดพลาด: ' + err.message);
@@ -298,18 +316,19 @@
 
       document.getElementById('btn-reset-all-sessions').onclick = async () => {
         const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
-        const scopeText = roomFilter === 'ALL' ? 'ทุกห้องเรียน (ทั้งชีต)' : `เฉพาะห้อง ${roomFilter}`;
+        const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
+        const scopeText = `${roomFilter === 'ALL' ? 'ทุกห้องเรียน' : `เฉพาะห้อง ${roomFilter}`} • ${examFilter === 'ALL' ? 'ทุกชุดข้อสอบ' : `เฉพาะชุด ${examFilter}`}`;
         const totalTargets = getFilteredRoster(roomFilter).length;
         if (totalTargets === 0) return;
 
-        if (!confirm(`⚠️ คำเตือนขั้นที่ 1: คุณต้องการ "ล้างเซสชันทั้งหมด" ของ ${scopeText} (${totalTargets} คน) ใช่หรือไม่?\n\nการล้างเซสชันจะรีเซ็ต Token ของทุกคนรวมถึงสถานะ "ส่งข้อสอบแล้ว (SUBMITTED)" ให้สามารถเข้าสอบใหม่ได้ (คะแนนเดิมในชีตผลการสอบจะไม่ถูกลบ)`)) return;
+        if (!confirm(`⚠️ คำเตือนขั้นที่ 1: คุณต้องการ "ล้างเซสชัน" ของ ${scopeText} (${totalTargets} คน) ใช่หรือไม่?\n\nการล้างเซสชันจะเปิดสิทธิ์ให้เข้าสอบใหม่ได้ (โดยไม่ลบคะแนนเดิมในชีตผลการสอบ)`)) return;
         if (!confirm(`⚠️ ยืนยันครั้งสุดท้าย: ดำเนินการล้างเซสชัน ${scopeText} ทันทีใช่หรือไม่?`)) return;
 
         const btn = document.getElementById('btn-reset-all-sessions');
         btn.disabled = true;
         btn.innerText = 'กำลังล้างเซสชัน...';
         try {
-          const r = await transport.resetAllSessions({ teacherPin: currentTeacherPin, classroomFilter: roomFilter });
+          const r = await transport.resetAllSessions({ teacherPin: currentTeacherPin, classroomFilter: roomFilter, examId: examFilter });
           alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
         } catch (err) {
           alert('❌ เกิดข้อผิดพลาด: ' + err.message);
@@ -323,8 +342,9 @@
       document.getElementById('btn-reset-session-tool').onclick = async () => {
         const stdId = prompt('กรอกรหัสประจำตัวนักเรียนที่ต้องการปลดล็อก Session (เพื่อให้เข้าสอบจากเครื่องใหม่ได้):');
         if (!stdId || !stdId.trim()) return;
+        const examId = (document.getElementById('session-exam-filter') && document.getElementById('session-exam-filter').value) || 'ALL';
         try {
-          const res = await transport.resetStudentSession(stdId.trim(), currentTeacherPin);
+          const res = await transport.resetStudentSession(stdId.trim(), currentTeacherPin, examId);
           alert(res.ok ? ('✓ ' + res.message) : ('❌ ' + (res.error || 'ล้มเหลว')));
         } catch (e) {
           alert('❌ เกิดข้อผิดพลาด: ' + e.message);
@@ -345,9 +365,10 @@
 
     async function loadRosterSessions() {
       const tbody = document.getElementById('session-monitor-tbody');
+      const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
       tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">กำลังโหลดรายชื่อนักเรียนและสถานะเซสชัน...</td></tr>';
       try {
-        const res = await transport.getRosterStatus(currentTeacherPin);
+        const res = await transport.getRosterStatus(currentTeacherPin, examFilter);
         if (!res.ok || !res.students) {
           tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">โหลดข้อมูลล้มเหลว: ${res.error || 'ไม่สามารถดึงข้อมูลได้'}</td></tr>`;
           return;
@@ -376,10 +397,15 @@
     function renderRosterSessions() {
       const tbody = document.getElementById('session-monitor-tbody');
       const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
+      const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
       const filtered = getFilteredRoster(roomFilter);
 
-      const onlineCount = filtered.filter(s => s.isOnline || s.status === 'กำลังสอบอยู่').length;
-      const submittedCount = filtered.filter(s => s.status === 'ส่งข้อสอบแล้ว').length;
+      const onlineCount = filtered.filter(s => s.isOnline).length;
+      const submittedCount = filtered.filter((s) =>
+        examFilter === 'ALL'
+          ? (s.submittedExams && s.submittedExams.length > 0)
+          : (s.submittedExams && s.submittedExams.includes(examFilter))
+      ).length;
       document.getElementById('session-stats-badge').innerText =
         `กำลังสอบ ${onlineCount} | ส่งแล้ว ${submittedCount} | รวม ${filtered.length} คน`;
 
@@ -393,19 +419,23 @@
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-slate-50 transition-colors';
         let statusBadge = '';
-        if (st.isOnline || st.status === 'กำลังสอบอยู่') {
-          statusBadge = '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 text-[11px]"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> กำลังสอบอยู่</span>';
-        } else if (st.status === 'ส่งข้อสอบแล้ว') {
-          statusBadge = '<span class="px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700 text-[11px]">✓ ส่งข้อสอบแล้ว</span>';
+        if (st.isOnline) {
+          statusBadge = `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 text-[11px]"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> ${st.status}</span>`;
+        } else if (
+          st.status === 'ส่งข้อสอบแล้ว' ||
+          st.status.startsWith('ส่งแล้ว')
+        ) {
+          statusBadge = `<span class="px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700 text-[11px]">✓ ${st.status}</span>`;
         } else {
           statusBadge = '<span class="px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-500 text-[11px]">⚪ ยังไม่เข้าสอบ</span>';
         }
 
         let actionBtn = '';
-        if (st.isOnline || st.status === 'กำลังสอบอยู่') {
+        if (st.isOnline) {
           actionBtn = `<button class="btn-force-logout px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-medium shadow-sm transition-colors text-xs" data-id="${st.studentId}" data-name="${st.name}">🔴 สั่งล็อกเอาต์</button>`;
         } else {
-          actionBtn = `<button class="btn-reset-single px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded font-medium transition-colors text-xs" data-id="${st.studentId}">🔓 ล้างเซสชัน</button>`;
+          const resetLabel = examFilter === 'ALL' ? '🔓 ล้างทั้งหมด' : `🔓 ล้าง (${examFilter})`;
+          actionBtn = `<button class="btn-reset-single px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded font-medium transition-colors text-xs" data-id="${st.studentId}">${resetLabel}</button>`;
         }
 
         tr.innerHTML = `
@@ -441,7 +471,7 @@
           btn.disabled = true;
           btn.innerText = 'กำลังล้าง...';
           try {
-            const r = await transport.resetStudentSession(sid, currentTeacherPin);
+            const r = await transport.resetStudentSession(sid, currentTeacherPin, examFilter);
             alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
           } catch (err) {
             alert('❌ เกิดข้อผิดพลาด: ' + err.message);

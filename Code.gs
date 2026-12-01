@@ -37,14 +37,23 @@ function initialSetup() {
     teacherSheet.getRange(1, 1, 1, 2).setFontWeight("bold").setBackground("#ede9fe");
   }
 
-  // 3. รายชื่อนักเรียน & Single Active Session
+  // 3. รายชื่อนักเรียน & Single Active Session + ประวัติส่งข้อสอบรายชุด (examIds)
   let rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) {
     rosterSheet = ss.insertSheet(SHEET_ROSTER);
-    rosterSheet.appendRow(["รหัสประจำตัว", "ชื่อ-นามสกุล", "ห้อง/เลขที่", "รหัสผ่าน (ว่างได้ถ้าใช้เฉพาะ Exam PIN)", "Active Session Token"]);
-    rosterSheet.appendRow(["40125", "สมชาย รักเรียน", "ม.4/1 เลขที่ 1", "", ""]);
-    rosterSheet.appendRow(["40126", "มานี มีนา", "ม.4/1 เลขที่ 2", "", ""]);
-    rosterSheet.getRange(1, 1, 1, 5).setFontWeight("bold").setBackground("#dcfce7");
+    rosterSheet.appendRow([
+      "รหัสประจำตัว",
+      "ชื่อ-นามสกุล",
+      "ห้อง/เลขที่",
+      "รหัสผ่าน (ว่างได้ถ้าใช้เฉพาะ Exam PIN)",
+      "Active Session Token",
+      "ชุดข้อสอบที่ส่งแล้ว (examIds)"
+    ]);
+    rosterSheet.appendRow(["40125", "สมชาย รักเรียน", "ม.4/1 เลขที่ 1", "", "", ""]);
+    rosterSheet.appendRow(["40126", "มานี มีนา", "ม.4/1 เลขที่ 2", "", "", ""]);
+    rosterSheet.getRange(1, 1, 1, 6).setFontWeight("bold").setBackground("#dcfce7");
+  } else {
+    ensureRosterSubmittedColumn(rosterSheet);
   }
 
   // 3. ผลการสอบ
@@ -181,6 +190,58 @@ function extractRoomName(classroomRaw) {
   return String(classroomRaw || "").trim().replace(/\s*เลขที่.*$/i, "").trim();
 }
 
+function ensureRosterSubmittedColumn(rosterSheet) {
+  if (!rosterSheet) return;
+  const headerCell = rosterSheet.getRange(1, 6);
+  if (rosterSheet.getLastColumn() < 6 || String(headerCell.getValue() || "").trim() === "") {
+    headerCell.setValue("ชุดข้อสอบที่ส่งแล้ว (examIds)").setFontWeight("bold").setBackground("#dcfce7");
+  }
+}
+
+function parseSubmittedExamIds(rawCell) {
+  const seen = {};
+  const out = [];
+  String(rawCell || "")
+    .split(",")
+    .map(s => s.trim())
+    .filter(Boolean)
+    .forEach(id => {
+      if (!seen[id]) {
+        seen[id] = true;
+        out.push(id);
+      }
+    });
+  return out;
+}
+
+function formatSubmittedExamIds(list) {
+  const seen = {};
+  const out = [];
+  (list || []).forEach(item => {
+    const id = String(item || "").trim();
+    if (id && !seen[id]) {
+      seen[id] = true;
+      out.push(id);
+    }
+  });
+  return out.join(", ");
+}
+
+function parseActiveSessionToken(rawToken) {
+  const tok = String(rawToken || "").trim();
+  if (!tok || tok === "SUBMITTED" || tok === "LOGGED_OUT") {
+    return { isOnline: false, examId: "", raw: "" };
+  }
+  const sepIdx = tok.indexOf("|tok_");
+  if (sepIdx !== -1) {
+    return { isOnline: true, examId: tok.slice(0, sepIdx), raw: tok };
+  }
+  if (tok.indexOf("tok_") === 0) {
+    return { isOnline: true, examId: "", raw: tok };
+  }
+  return { isOnline: false, examId: "", raw: "" };
+}
+
 function handleVerifyTeacherPin(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const auth = verifyTeacherAccess(ss, data.pin !== undefined ? data.pin : data.teacherPin);
@@ -195,13 +256,31 @@ function handleResetStudentSession(data) {
 
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
+  ensureRosterSubmittedColumn(rosterSheet);
 
   const studentId = String(data.studentId || "").trim();
+  const targetExamId = String(data.examId || "ALL").trim() || "ALL";
   const rRows = rosterSheet.getDataRange().getValues();
   for (let i = 1; i < rRows.length; i++) {
     if (String(rRows[i][0]).trim() === studentId) {
-      rosterSheet.getRange(i + 1, 5).setValue("");
-      return jsonResponse({ ok: true, message: `รีเซ็ตเซสชันของนักเรียนรหัส ${studentId} สำเร็จ สามารถเข้าสู่ระบบใหม่ได้แล้ว` });
+      const activeInfo = parseActiveSessionToken(rRows[i][4]);
+      const submittedExams = parseSubmittedExamIds(rRows[i][5]);
+
+      if (targetExamId === "ALL") {
+        rosterSheet.getRange(i + 1, 5, 1, 2).setValues([["", ""]]);
+      } else {
+        if (!activeInfo.isOnline || !activeInfo.examId || activeInfo.examId === targetExamId) {
+          rosterSheet.getRange(i + 1, 5).setValue("");
+        }
+        const remaining = submittedExams.filter(id => id !== targetExamId);
+        rosterSheet.getRange(i + 1, 6).setValue(formatSubmittedExamIds(remaining));
+      }
+
+      const scopeMsg = targetExamId === "ALL" ? "ทุกชุดข้อสอบ" : `ชุด ${targetExamId}`;
+      return jsonResponse({
+        ok: true,
+        message: `รีเซ็ตเซสชันของนักเรียนรหัส ${studentId} (${scopeMsg}) สำเร็จ สามารถเข้าสอบใหม่ได้แล้ว`
+      });
     }
   }
   return jsonResponse({ ok: false, error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน" });
@@ -260,8 +339,8 @@ function handleForceLogoutStudent(data) {
 }
 
 /**
- * ดำเนินการกับ Token ในชีต "รายชื่อนักเรียน" แบบกลุ่ม (กรองตามห้องได้)
- * @param {string} mode - 'FORCE_LOGOUT_ACTIVE' (เฉพาะ tok_...) หรือ 'RESET_ALL' (ล้างทุกค่า รวมถึง SUBMITTED)
+ * ดำเนินการกับ Token และประวัติการส่งในชีต "รายชื่อนักเรียน" แบบกลุ่ม (กรองตามห้องและชุดข้อสอบได้)
+ * @param {string} mode - 'FORCE_LOGOUT_ACTIVE' (เตะเฉพาะผู้ที่กำลังสอบ) หรือ 'RESET_ALL' (ล้างสิทธิ์รวมถึงประวัติส่งตามชุดที่เลือก)
  */
 function handleBulkSessionOperation(data, mode) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -270,8 +349,10 @@ function handleBulkSessionOperation(data, mode) {
 
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
+  ensureRosterSubmittedColumn(rosterSheet);
 
   const roomFilter = String(data.classroomFilter || "").trim();
+  const examFilter = String(data.examId || "ALL").trim() || "ALL";
   const rRows = rosterSheet.getDataRange().getValues();
   if (rRows.length <= 1) {
     return jsonResponse({ ok: true, affectedCount: 0, message: "ไม่มีรายชื่อนักเรียนในชีต" });
@@ -286,31 +367,50 @@ function handleBulkSessionOperation(data, mode) {
       if (extractRoomName(rRows[i][2]) !== roomFilter) continue;
     }
 
-    const token = String(rRows[i][4] || "").trim();
-    if (!token) continue;
+    const rawTok = String(rRows[i][4] || "").trim();
+    const activeInfo = parseActiveSessionToken(rawTok);
+    const submittedExams = parseSubmittedExamIds(rRows[i][5]);
 
     if (mode === "FORCE_LOGOUT_ACTIVE") {
-      if (token.indexOf("tok_") === 0) {
+      if (activeInfo.isOnline && (examFilter === "ALL" || !activeInfo.examId || activeInfo.examId === examFilter)) {
         rRows[i][4] = "";
         affectedCount++;
       }
     } else if (mode === "RESET_ALL") {
-      rRows[i][4] = "";
-      affectedCount++;
+      let changed = false;
+      if (examFilter === "ALL") {
+        if (rawTok !== "" || submittedExams.length > 0) {
+          rRows[i][4] = "";
+          rRows[i][5] = "";
+          changed = true;
+        }
+      } else {
+        if (rawTok === "SUBMITTED" || (activeInfo.isOnline && (!activeInfo.examId || activeInfo.examId === examFilter))) {
+          rRows[i][4] = "";
+          changed = true;
+        }
+        const remaining = submittedExams.filter(id => id !== examFilter);
+        if (remaining.length !== submittedExams.length) {
+          rRows[i][5] = formatSubmittedExamIds(remaining);
+          changed = true;
+        }
+      }
+      if (changed) affectedCount++;
     }
   }
 
   if (affectedCount > 0) {
-    const tokenColValues = rRows.slice(1).map(row => [row[4]]);
-    rosterSheet.getRange(2, 5, tokenColValues.length, 1).setValues(tokenColValues);
+    const updatedCols = rRows.slice(1).map(row => [row[4] || "", row[5] || ""]);
+    rosterSheet.getRange(2, 5, updatedCols.length, 2).setValues(updatedCols);
   }
 
   const scopeLabel = roomFilter && roomFilter !== "ALL" ? `ห้อง ${roomFilter}` : "ทั้งหมดทั้งชีต";
+  const examLabel = examFilter === "ALL" ? "ทุกชุดข้อสอบ" : `ชุด ${examFilter}`;
   const actionLabel = mode === "FORCE_LOGOUT_ACTIVE" ? "สั่งล็อกเอาต์นักเรียนที่กำลังสอบ" : "ล้างเซสชันทั้งหมด";
   return jsonResponse({
     ok: true,
     affectedCount: affectedCount,
-    message: `${actionLabel} (${scopeLabel}) เรียบร้อยแล้ว จำนวน ${affectedCount} คน`
+    message: `${actionLabel} (${scopeLabel} • ${examLabel}) เรียบร้อยแล้ว จำนวน ${affectedCount} คน`
   });
 }
 
@@ -322,20 +422,35 @@ function handleGetRosterStatus(data) {
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   if (!rosterSheet) return jsonResponse({ ok: true, students: [] });
 
+  const examFilter = String(data.examId || "ALL").trim() || "ALL";
   const rRows = rosterSheet.getDataRange().getValues();
   const list = [];
   for (let i = 1; i < rRows.length; i++) {
     const sId = String(rRows[i][0] || "").trim();
     if (!sId) continue;
     const rawClassroom = String(rRows[i][2] || "");
-    const token = String(rRows[i][4] || "").trim();
+    const activeInfo = parseActiveSessionToken(rRows[i][4]);
+    const submittedExams = parseSubmittedExamIds(rRows[i][5]);
+
     let status = "ยังไม่เข้าสอบ";
     let isOnline = false;
-    if (token === "SUBMITTED") {
-      status = "ส่งข้อสอบแล้ว";
-    } else if (token.indexOf("tok_") === 0) {
-      status = "กำลังสอบอยู่";
-      isOnline = true;
+    if (examFilter === "ALL") {
+      if (activeInfo.isOnline) {
+        status = activeInfo.examId ? `กำลังสอบ (${activeInfo.examId})` : "กำลังสอบอยู่";
+        isOnline = true;
+      } else if (submittedExams.length > 0) {
+        status = `ส่งแล้ว (${submittedExams.join(", ")})`;
+      }
+    } else {
+      if (activeInfo.isOnline && (!activeInfo.examId || activeInfo.examId === examFilter)) {
+        status = "กำลังสอบอยู่";
+        isOnline = true;
+      } else if (activeInfo.isOnline && activeInfo.examId !== examFilter) {
+        status = `กำลังสอบชุดอื่น (${activeInfo.examId})`;
+        isOnline = true;
+      } else if (submittedExams.indexOf(examFilter) !== -1) {
+        status = "ส่งข้อสอบแล้ว";
+      }
     }
 
     list.push({
@@ -343,6 +458,8 @@ function handleGetRosterStatus(data) {
       name: String(rRows[i][1] || ""),
       classroom: rawClassroom,
       roomName: extractRoomName(rawClassroom),
+      activeExamId: activeInfo.examId,
+      submittedExams: submittedExams,
       status: status,
       isOnline: isOnline
     });
@@ -389,14 +506,14 @@ function handleLogin(data) {
     });
   }
 
-  const newToken = "tok_" + studentId + "_" + new Date().getTime();
+  const newToken = examId + "|tok_" + studentId + "_" + new Date().getTime();
   let studentInfo = {
     id: studentId,
     name: data.studentName || ("นักเรียน " + studentId),
     classroom: data.classroom || "-"
   };
 
-  // ตรวจสอบรายชื่อ & บันทึก Session Token ใหม่ (Single Active Session)
+  // ตรวจสอบรายชื่อ, ประวัติส่งรายชุด (คอลัมน์ F), และบันทึก Session Token ใหม่ (Single Active Session)
   if (rosterSheet) {
     const rRows = rosterSheet.getDataRange().getValues();
     let rowIdx = -1;
@@ -410,12 +527,18 @@ function handleLogin(data) {
         studentInfo.name = String(rRows[i][1] || "").trim() || studentInfo.name;
         studentInfo.classroom = String(rRows[i][2] || "").trim() || studentInfo.classroom;
 
-        // ตรวจสอบ Single Active Session
-        const existingToken = String(rRows[i][4] || "").trim();
-        if (existingToken === "SUBMITTED") {
-          return jsonResponse({ ok: false, error: "นักเรียนรหัสนี้ได้ส่งข้อสอบเรียบร้อยแล้ว ไม่อนุญาตให้เข้าสอบซ้ำ" });
+        // 1. ตรวจสอบการส่งข้อสอบซ้ำเฉพาะชุดข้อสอบ (examId) ที่กำลังจะเข้าสอบ
+        const submittedExams = parseSubmittedExamIds(rRows[i][5]);
+        if (submittedExams.indexOf(examId) !== -1) {
+          return jsonResponse({
+            ok: false,
+            error: `นักเรียนรหัสนี้ได้ส่งข้อสอบชุด ${examId} เรียบร้อยแล้ว ไม่อนุญาตให้เข้าสอบซ้ำ`
+          });
         }
-        if (existingToken && (!data.sessionToken || existingToken !== data.sessionToken)) {
+
+        // 2. ตรวจสอบ Single Active Session (1 นักเรียน = 1 เครื่องที่กำลังสอบอยู่รวมทุกชุด)
+        const activeInfo = parseActiveSessionToken(rRows[i][4]);
+        if (activeInfo.isOnline && (!data.sessionToken || activeInfo.raw !== data.sessionToken)) {
           return jsonResponse({
             ok: false,
             code: "SESSION_ACTIVE_ON_ANOTHER_DEVICE",
@@ -523,12 +646,16 @@ function handleSubmitExam(data) {
     ""
   ]);
 
-  // บันทึกสถานะว่าส่งแล้วลงในชีตรายชื่อนักเรียน เพื่อป้องกันการเข้าสอบซ้ำ
+  // ล้าง Active Token ในคอลัมน์ E และบันทึกรหัสชุดข้อสอบที่ส่งแล้วลงในคอลัมน์ F
   if (rosterSheet && studentId) {
+    ensureRosterSubmittedColumn(rosterSheet);
+    const submittedExamId = String(data.examId || "quiz_m4_1").trim() || "quiz_m4_1";
     const rRows = rosterSheet.getDataRange().getValues();
     for (let i = 1; i < rRows.length; i++) {
       if (String(rRows[i][0]).trim() === studentId) {
-        rosterSheet.getRange(i + 1, 5).setValue("SUBMITTED");
+        const submittedList = parseSubmittedExamIds(rRows[i][5]);
+        submittedList.push(submittedExamId);
+        rosterSheet.getRange(i + 1, 5, 1, 2).setValues([["", formatSubmittedExamIds(submittedList)]]);
         break;
       }
     }

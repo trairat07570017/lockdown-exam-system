@@ -144,16 +144,85 @@ test('teacher-exclusive session control: studentLogout forbidden, forceLogoutAll
   assert.equal(checkAfterForceAll.ok, false);
   assert.equal(checkAfterForceAll.code, 'FORCE_LOGOUT');
 
-  // Roster confirms 40126 is still SUBMITTED while 40125 is logged out
-  const roster = await transport.getRosterStatus('T1234');
+  // Roster confirms 40126 is still SUBMITTED for quiz_m4_1 while 40125 is logged out
+  const roster = await transport.getRosterStatus('T1234', 'quiz_m4_1');
   assert.equal(roster.students.find((s) => s.studentId === '40126').status, 'ส่งข้อสอบแล้ว');
   assert.equal(roster.students.find((s) => s.studentId === '40125').isOnline, false);
 
-  // Teacher resets all sessions specifically for ม.4/2 -> clears SUBMITTED 40126
-  const resetRoom = await transport.resetAllSessions({ teacherPin: 'T1234', classroomFilter: 'ม.4/2' });
+  // Teacher resets all sessions specifically for ม.4/2 and quiz_m4_1 -> clears SUBMITTED 40126
+  const resetRoom = await transport.resetAllSessions({ teacherPin: 'T1234', classroomFilter: 'ม.4/2', examId: 'quiz_m4_1' });
   assert.equal(resetRoom.ok, true);
   assert.equal(resetRoom.affectedCount, 1);
 
-  const rosterAfterReset = await transport.getRosterStatus('T1234');
+  const rosterAfterReset = await transport.getRosterStatus('T1234', 'quiz_m4_1');
   assert.equal(rosterAfterReset.students.find((s) => s.studentId === '40126').status, 'ยังไม่เข้าสอบ');
+});
+
+test('multi-exam tracking: submitting one exam allows taking another exam, enforces cross-exam Single Active Session, and resets per examId', async () => {
+  const storage = createFakeStorage();
+  const transport = createGasTransport({ examSets: EXAM_SETS, storage });
+
+  // Student 40125 logs into quiz_m4_1
+  const loginQuiz = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234',
+    studentName: 'สมชาย',
+    classroom: 'ม.4/1'
+  });
+  assert.equal(loginQuiz.ok, true);
+
+  // While active on quiz_m4_1, logging into midterm_m4 on another device is blocked (Single Active Session)
+  const blockedCrossExam = await transport.login({
+    examId: 'midterm_m4',
+    studentId: '40125',
+    examPin: '1234'
+  });
+  assert.equal(blockedCrossExam.ok, false);
+  assert.equal(blockedCrossExam.code, 'SESSION_ACTIVE_ON_ANOTHER_DEVICE');
+
+  // Submit quiz_m4_1
+  const subQuiz = await transport.submitExam({
+    examId: 'quiz_m4_1',
+    sessionToken: loginQuiz.sessionToken,
+    student: loginQuiz.student,
+    answers: {}
+  });
+  assert.equal(subQuiz.ok, true);
+
+  // Re-entering quiz_m4_1 is blocked
+  const reenterQuiz = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234'
+  });
+  assert.equal(reenterQuiz.ok, false);
+
+  // Entering a DIFFERENT exam (midterm_m4) succeeds immediately without teacher reset
+  const loginMidterm = await transport.login({
+    examId: 'midterm_m4',
+    studentId: '40125',
+    examPin: '1234',
+    studentName: 'สมชาย',
+    classroom: 'ม.4/1'
+  });
+  assert.equal(loginMidterm.ok, true);
+
+  const subMidterm = await transport.submitExam({
+    examId: 'midterm_m4',
+    sessionToken: loginMidterm.sessionToken,
+    student: loginMidterm.student,
+    answers: {}
+  });
+  assert.equal(subMidterm.ok, true);
+
+  // Reset ONLY quiz_m4_1 -> midterm_m4 remains submitted while quiz_m4_1 is unlocked
+  await transport.resetStudentSession('40125', 'T1234', 'quiz_m4_1');
+  const rosterQuiz = await transport.getRosterStatus('T1234', 'quiz_m4_1');
+  const rosterMidterm = await transport.getRosterStatus('T1234', 'midterm_m4');
+  assert.equal(rosterQuiz.students.find((s) => s.studentId === '40125').status, 'ยังไม่เข้าสอบ');
+  assert.equal(rosterMidterm.students.find((s) => s.studentId === '40125').status, 'ส่งข้อสอบแล้ว');
+
+  const retakeQuiz = await transport.login({ examId: 'quiz_m4_1', studentId: '40125', examPin: '1234' });
+  assert.equal(retakeQuiz.ok, true);
 });

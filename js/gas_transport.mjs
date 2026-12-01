@@ -8,6 +8,7 @@ import { gradeExamSubmission } from './exam_scoring.mjs';
 
 const DEMO_SUBMISSIONS_KEY = 'lockdown_exam_demo_submissions_v1';
 const DEMO_TOKENS_KEY = 'lockdown_exam_demo_tokens_v1';
+const DEMO_SUBMITTED_EXAMS_KEY = 'lockdown_exam_demo_submitted_exams_v1';
 const GAS_URL_CONFIG_KEY = 'lockdown_exam_gas_url';
 
 // เมื่อ Deploy Google Apps Script แล้ว นำ Web App URL มาวางตรงนี้เพื่อให้นักเรียนทุกคนเชื่อมต่ออัตโนมัติ
@@ -79,6 +80,28 @@ export function createGasTransport({
     storage.setItem(DEMO_TOKENS_KEY, JSON.stringify(tokens));
   }
 
+  function loadDemoSubmittedExams() {
+    if (!storage) return {};
+    try {
+      return JSON.parse(storage.getItem(DEMO_SUBMITTED_EXAMS_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  function saveDemoSubmittedExams(map) {
+    if (!storage) return;
+    storage.setItem(DEMO_SUBMITTED_EXAMS_KEY, JSON.stringify(map));
+  }
+
+  function parseDemoToken(rawTok) {
+    const tok = String(rawTok || '').trim();
+    if (!tok || tok === 'SUBMITTED') return { isOnline: false, examId: '', raw: '' };
+    const sep = tok.indexOf('|');
+    if (sep !== -1) return { isOnline: true, examId: tok.slice(0, sep), raw: tok };
+    return { isOnline: true, examId: '', raw: tok };
+  }
+
   return {
     isDemoMode() {
       return !gasUrl;
@@ -102,8 +125,26 @@ export function createGasTransport({
         return { ok: false, error: `รหัสเข้าสอบ (Exam PIN) ไม่ถูกต้อง (โหมดทดสอบใช้ ${defaultExamPin})` };
       }
 
-      const token = `demo_${studentId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const submittedMap = loadDemoSubmittedExams();
+      const submittedList = submittedMap[studentId] || [];
+      if (submittedList.includes(examId)) {
+        return {
+          ok: false,
+          error: `นักเรียนรหัสนี้ได้ส่งข้อสอบชุด ${examId} เรียบร้อยแล้ว ไม่อนุญาตให้เข้าสอบซ้ำ`
+        };
+      }
+
       const tokens = loadDemoTokens();
+      const activeInfo = parseDemoToken(tokens[studentId]);
+      if (activeInfo.isOnline) {
+        return {
+          ok: false,
+          code: 'SESSION_ACTIVE_ON_ANOTHER_DEVICE',
+          error: 'รหัสประจำตัวนี้กำลังเข้าสอบอยู่ในอุปกรณ์อื่นแล้ว ไม่อนุญาตให้ล็อกอินซ้อน'
+        };
+      }
+
+      const token = `${examId}|demo_${studentId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       tokens[studentId] = token;
       saveDemoTokens(tokens);
 
@@ -165,8 +206,14 @@ export function createGasTransport({
       };
       list.unshift(record);
       saveDemoSubmissions(list);
-      tokens[payload.student.id] = 'SUBMITTED';
+      delete tokens[payload.student.id];
       saveDemoTokens(tokens);
+      const submittedMap = loadDemoSubmittedExams();
+      const prevSubmitted = submittedMap[payload.student.id] || [];
+      if (payload.examId && !prevSubmitted.includes(payload.examId)) {
+        submittedMap[payload.student.id] = [...prevSubmitted, payload.examId];
+      }
+      saveDemoSubmittedExams(submittedMap);
 
       return {
         ok: true,
@@ -216,16 +263,17 @@ export function createGasTransport({
       return { ok: true, message: `สั่งให้ออกจากระบบนักเรียนรหัส ${studentId} สำเร็จ` };
     },
 
-    async forceLogoutAll({ teacherPin = '', classroomFilter = 'ALL' } = {}) {
+    async forceLogoutAll({ teacherPin = '', classroomFilter = 'ALL', examId = 'ALL' } = {}) {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'forceLogoutAll', teacherPin, classroomFilter });
+        return await postToGas({ action: 'forceLogoutAll', teacherPin, classroomFilter, examId });
       }
       const tokens = loadDemoTokens();
       const demoRooms = { '40125': 'ม.4/1', '40126': 'ม.4/2' };
       let affected = 0;
       for (const id of Object.keys(tokens)) {
         if (classroomFilter && classroomFilter !== 'ALL' && demoRooms[id] && demoRooms[id] !== classroomFilter) continue;
-        if (tokens[id] && tokens[id] !== 'SUBMITTED') {
+        const activeInfo = parseDemoToken(tokens[id]);
+        if (activeInfo.isOnline && (examId === 'ALL' || !activeInfo.examId || activeInfo.examId === examId)) {
           delete tokens[id];
           affected++;
         }
@@ -234,38 +282,73 @@ export function createGasTransport({
       return { ok: true, affectedCount: affected, message: `สั่งล็อกเอาต์นักเรียนที่กำลังสอบเรียบร้อยแล้ว (${affected} คน)` };
     },
 
-    async resetAllSessions({ teacherPin = '', classroomFilter = 'ALL' } = {}) {
+    async resetAllSessions({ teacherPin = '', classroomFilter = 'ALL', examId = 'ALL' } = {}) {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'resetAllSessions', teacherPin, classroomFilter });
+        return await postToGas({ action: 'resetAllSessions', teacherPin, classroomFilter, examId });
       }
       const tokens = loadDemoTokens();
+      const submittedMap = loadDemoSubmittedExams();
       const demoRooms = { '40125': 'ม.4/1', '40126': 'ม.4/2' };
+      const allIds = new Set([...Object.keys(tokens), ...Object.keys(submittedMap)]);
       let affected = 0;
-      for (const id of Object.keys(tokens)) {
+      for (const id of allIds) {
         if (classroomFilter && classroomFilter !== 'ALL' && demoRooms[id] && demoRooms[id] !== classroomFilter) continue;
-        delete tokens[id];
-        affected++;
+        let changed = false;
+        const activeInfo = parseDemoToken(tokens[id]);
+        if (examId === 'ALL') {
+          if (tokens[id] || (submittedMap[id] && submittedMap[id].length > 0)) {
+            delete tokens[id];
+            delete submittedMap[id];
+            changed = true;
+          }
+        } else {
+          if (activeInfo.isOnline && (!activeInfo.examId || activeInfo.examId === examId)) {
+            delete tokens[id];
+            changed = true;
+          }
+          if (submittedMap[id] && submittedMap[id].includes(examId)) {
+            submittedMap[id] = submittedMap[id].filter((x) => x !== examId);
+            if (submittedMap[id].length === 0) delete submittedMap[id];
+            changed = true;
+          }
+        }
+        if (changed) affected++;
       }
       saveDemoTokens(tokens);
+      saveDemoSubmittedExams(submittedMap);
       return { ok: true, affectedCount: affected, message: `ล้างเซสชันทั้งหมดเรียบร้อยแล้ว (${affected} คน)` };
     },
 
-    async getRosterStatus(teacherPin = '') {
+    async getRosterStatus(teacherPin = '', examId = 'ALL') {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'getRosterStatus', teacherPin });
+        return await postToGas({ action: 'getRosterStatus', teacherPin, examId });
       }
       const tokens = loadDemoTokens();
+      const submittedMap = loadDemoSubmittedExams();
       const mapDemo = (id, name, classroom, roomName) => {
-        const tok = tokens[id];
+        const activeInfo = parseDemoToken(tokens[id]);
+        const submittedExams = submittedMap[id] || [];
         let status = 'ยังไม่เข้าสอบ';
         let isOnline = false;
-        if (tok === 'SUBMITTED') {
-          status = 'ส่งข้อสอบแล้ว';
-        } else if (tok) {
-          status = 'กำลังสอบอยู่';
-          isOnline = true;
+        if (examId === 'ALL') {
+          if (activeInfo.isOnline) {
+            status = activeInfo.examId ? `กำลังสอบ (${activeInfo.examId})` : 'กำลังสอบอยู่';
+            isOnline = true;
+          } else if (submittedExams.length > 0) {
+            status = `ส่งแล้ว (${submittedExams.join(', ')})`;
+          }
+        } else {
+          if (activeInfo.isOnline && (!activeInfo.examId || activeInfo.examId === examId)) {
+            status = 'กำลังสอบอยู่';
+            isOnline = true;
+          } else if (activeInfo.isOnline && activeInfo.examId !== examId) {
+            status = `กำลังสอบชุดอื่น (${activeInfo.examId})`;
+            isOnline = true;
+          } else if (submittedExams.includes(examId)) {
+            status = 'ส่งข้อสอบแล้ว';
+          }
         }
-        return { studentId: id, name, classroom, roomName, status, isOnline };
+        return { studentId: id, name, classroom, roomName, activeExamId: activeInfo.examId, submittedExams, status, isOnline };
       };
       return {
         ok: true,
@@ -276,13 +359,27 @@ export function createGasTransport({
       };
     },
 
-    async resetStudentSession(studentId, teacherPin = '') {
+    async resetStudentSession(studentId, teacherPin = '', examId = 'ALL') {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'resetStudentSession', studentId, teacherPin });
+        return await postToGas({ action: 'resetStudentSession', studentId, teacherPin, examId });
       }
       const tokens = loadDemoTokens();
-      delete tokens[studentId];
+      const submittedMap = loadDemoSubmittedExams();
+      if (examId === 'ALL') {
+        delete tokens[studentId];
+        delete submittedMap[studentId];
+      } else {
+        const activeInfo = parseDemoToken(tokens[studentId]);
+        if (activeInfo.isOnline && (!activeInfo.examId || activeInfo.examId === examId)) {
+          delete tokens[studentId];
+        }
+        if (submittedMap[studentId]) {
+          submittedMap[studentId] = submittedMap[studentId].filter((x) => x !== examId);
+          if (submittedMap[studentId].length === 0) delete submittedMap[studentId];
+        }
+      }
       saveDemoTokens(tokens);
+      saveDemoSubmittedExams(submittedMap);
       return { ok: true, message: 'รีเซ็ตเซสชันในโหมดทดสอบเรียบร้อยแล้ว' };
     },
 
