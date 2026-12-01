@@ -228,6 +228,7 @@
                 <tr>
                   <th class="p-2.5">รหัส (examId)</th>
                   <th class="p-2.5">ชื่อชุดข้อสอบ</th>
+                  <th class="p-2.5">ห้องที่สอบ</th>
                   <th class="p-2.5">Exam PIN / Proctor</th>
                   <th class="p-2.5">สถานะ</th>
                   <th class="p-2.5">ไฟล์ Drive</th>
@@ -235,7 +236,7 @@
                 </tr>
               </thead>
               <tbody id="em-catalog-tbody" class="divide-y divide-slate-100">
-                <tr><td colspan="6" class="p-4 text-center text-slate-400">กำลังโหลด...</td></tr>
+                <tr><td colspan="7" class="p-4 text-center text-slate-400">กำลังโหลด...</td></tr>
               </tbody>
             </table>
           </div>
@@ -287,10 +288,60 @@
             </div>
           </div>
 
-          <div>
-            <label class="block font-semibold text-slate-600 mb-1">อัปโหลดไฟล์ข้อสอบ (.json) <span class="text-slate-400 font-normal">(จำเป็นสำหรับชุดใหม่ / เลือกใหม่เมื่อต้องการเปลี่ยนโจทย์)</span></label>
-            <input type="file" id="em-json-file" accept=".json,application/json" class="w-full px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-white">
-            <div id="em-json-preview" class="hidden mt-2 p-2.5 rounded-lg border text-xs"></div>
+          <!-- Room Scoping Picker -->
+          <div class="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <label class="font-bold text-slate-700">🏫 กำหนดห้องเรียนที่มีสิทธิ์สอบชุดนี้:</label>
+              <label class="inline-flex items-center gap-1.5 font-semibold text-emerald-700 cursor-pointer">
+                <input type="checkbox" id="em-rooms-all" checked class="rounded border-slate-300 text-emerald-600">
+                <span>ทุกห้องเรียน (ALL)</span>
+              </label>
+            </div>
+            <div id="em-rooms-checkboxes" class="flex flex-wrap gap-2"></div>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-slate-500 whitespace-nowrap">เพิ่มห้องอื่น (ถ้ายังไม่มีในรายชื่อ):</span>
+              <input type="text" id="em-rooms-extra" placeholder="เช่น ม.5/1, ม.5/2 (คั่นด้วยลูกน้ำ)" class="flex-1 px-2.5 py-1 rounded border border-slate-300 text-xs bg-slate-50">
+            </div>
+          </div>
+
+          <!-- Question Editor Tabs -->
+          <div class="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-2">
+              <div class="flex items-center gap-1.5">
+                <button type="button" id="btn-tab-visual" class="px-3 py-1.5 rounded-lg font-bold bg-indigo-600 text-white text-xs">📝 แก้ไขโจทย์ทีละข้อ</button>
+                <button type="button" id="btn-tab-json" class="px-3 py-1.5 rounded-lg font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs">{} อัปโหลดไฟล์ / Raw JSON</button>
+              </div>
+              <span id="em-json-preview" class="text-[11px] font-semibold text-slate-600">ยังไม่มีข้อสอบ (0 ข้อ)</span>
+            </div>
+
+            <!-- Visual Question Editor Panel -->
+            <div id="em-visual-panel" class="space-y-3">
+              <div id="em-questions-editor" class="space-y-3 max-h-[360px] overflow-y-auto pr-1"></div>
+              <div class="flex items-center gap-2 pt-1">
+                <button type="button" id="btn-em-add-mcq" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-semibold text-xs">
+                  + เพิ่มข้อปรนัย (ตัวเลือก ก–ง)
+                </button>
+                <button type="button" id="btn-em-add-con" class="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg font-semibold text-xs">
+                  + เพิ่มข้ออัตนัย (เขียนวิธีทำ)
+                </button>
+              </div>
+            </div>
+
+            <!-- Raw JSON / File Upload Panel -->
+            <div id="em-json-panel" class="hidden space-y-2.5">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <input type="file" id="em-json-file" accept=".json,application/json" class="flex-1 px-3 py-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50">
+                <button type="button" id="btn-em-download-current" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg font-semibold text-xs">
+                  💾 ดาวน์โหลด JSON ชุดนี้
+                </button>
+              </div>
+              <textarea id="em-raw-json" rows="8" placeholder='วางหรือแก้ไข JSON ของชุดข้อสอบที่นี่...' class="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-[11px] bg-slate-50"></textarea>
+              <div class="flex justify-end">
+                <button type="button" id="btn-em-apply-raw" class="px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded font-semibold text-xs">
+                  ↻ นำ Raw JSON เข้าตัวแก้ไขทีละข้อ
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="flex items-center justify-end gap-2 pt-2">
@@ -314,8 +365,10 @@
 
     let currentTeacherPin = '';
     let liveCatalog = [];
+    let liveAvailableRooms = [];
     let liveExamSets = { ...EXAM_SETS };
-    let pendingUploadJson = null;
+    let editingQuestions = [];
+    let activeEditorTab = 'visual';
     let submissions = [];
     let rosterStudents = [];
     let selectedSub = null;
@@ -378,8 +431,21 @@
       document.getElementById('btn-close-exam-manager').onclick = () => examModal.classList.add('hidden');
       document.getElementById('btn-em-new').onclick = resetExamManagerForm;
       document.getElementById('btn-em-download-template').onclick = downloadTemplateExamJson;
+      document.getElementById('btn-em-download-current').onclick = downloadCurrentExamJson;
       document.getElementById('em-json-file').onchange = handleExamJsonFileSelect;
+      document.getElementById('btn-tab-visual').onclick = () => switchEditorTab('visual');
+      document.getElementById('btn-tab-json').onclick = () => switchEditorTab('json');
+      document.getElementById('btn-em-add-mcq').onclick = () => addEditorQuestion('mcq');
+      document.getElementById('btn-em-add-con').onclick = () => addEditorQuestion('constructed');
+      document.getElementById('btn-em-apply-raw').onclick = applyRawJsonToEditor;
+      document.getElementById('em-rooms-all').onchange = (e) => {
+        if (e.target.checked) {
+          document.querySelectorAll('.em-room-cb').forEach((cb) => { cb.checked = false; });
+          document.getElementById('em-rooms-extra').value = '';
+        }
+      };
       document.getElementById('em-form').onsubmit = handleSaveExamSetSubmit;
+      resetExamManagerForm();
 
       // Session monitor & force logout modal
       const sessionModal = document.getElementById('session-monitor-modal');
@@ -496,26 +562,83 @@
         const res = await transport.getExamCatalog({ teacherPin: currentTeacherPin, includeExamSets: true });
         if (res && res.ok) {
           liveCatalog = res.exams || [];
+          liveAvailableRooms = res.availableRooms || [];
           liveExamSets = { ...EXAM_SETS, ...(res.examSets || {}) };
           syncExamFilterDropdowns();
           renderExamCatalogTable();
+          renderRoomCheckboxes(collectSelectedAllowedRooms());
         }
       } catch (err) {
         console.error('Failed to load exam catalog:', err);
       }
     }
 
+    function renderRoomCheckboxes(selectedRooms = ['ALL']) {
+      const allCb = document.getElementById('em-rooms-all');
+      const box = document.getElementById('em-rooms-checkboxes');
+      const extraInput = document.getElementById('em-rooms-extra');
+      if (!allCb || !box) return;
+
+      const list = Array.isArray(selectedRooms) && selectedRooms.length > 0 ? selectedRooms : ['ALL'];
+      const isAll = list.includes('ALL');
+      allCb.checked = isAll;
+
+      const mergedRooms = Array.from(new Set([
+        ...liveAvailableRooms,
+        ...list.filter((r) => r !== 'ALL')
+      ])).sort();
+
+      box.innerHTML = '';
+      if (mergedRooms.length === 0) {
+        box.innerHTML = '<span class="text-[11px] text-slate-400">ยังไม่มีรายชื่อห้องในชีต "รายชื่อนักเรียน" (พิมพ์เพิ่มในช่องด้านล่างได้)</span>';
+      } else {
+        mergedRooms.forEach((rm) => {
+          const lbl = document.createElement('label');
+          lbl.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 cursor-pointer text-xs';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.value = rm;
+          cb.className = 'em-room-cb rounded border-slate-300 text-indigo-600';
+          cb.checked = !isAll && list.includes(rm);
+          cb.onchange = () => {
+            if (cb.checked) allCb.checked = false;
+          };
+          const span = document.createElement('span');
+          span.innerText = rm;
+          lbl.appendChild(cb);
+          lbl.appendChild(span);
+          box.appendChild(lbl);
+        });
+      }
+      if (extraInput && isAll) extraInput.value = '';
+    }
+
+    function collectSelectedAllowedRooms() {
+      const allCb = document.getElementById('em-rooms-all');
+      const checkedRooms = Array.from(document.querySelectorAll('.em-room-cb:checked')).map((cb) => cb.value.trim()).filter(Boolean);
+      const extraRaw = (document.getElementById('em-rooms-extra') && document.getElementById('em-rooms-extra').value) || '';
+      const extraRooms = extraRaw.split(',').map((s) => s.trim()).filter(Boolean);
+      const combined = Array.from(new Set([...checkedRooms, ...extraRooms]));
+      if (combined.length > 0) return combined;
+      if (allCb && allCb.checked) return ['ALL'];
+      return ['ALL'];
+    }
+
     function renderExamCatalogTable() {
       const tbody = document.getElementById('em-catalog-tbody');
       if (!tbody) return;
       if (liveCatalog.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-400">ยังไม่มีชุดข้อสอบในชีต "ตั้งค่าข้อสอบ"</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-slate-400">ยังไม่มีชุดข้อสอบในชีต "ตั้งค่าข้อสอบ"</td></tr>';
         return;
       }
       tbody.innerHTML = '';
       liveCatalog.forEach((ex) => {
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-slate-50';
+        const rooms = Array.isArray(ex.allowedRooms) && ex.allowedRooms.length > 0 ? ex.allowedRooms : ['ALL'];
+        const roomBadge = rooms.includes('ALL')
+          ? '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">ทุกห้อง</span>'
+          : `<span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">${rooms.join(', ')}</span>`;
         const statusBadge = ex.isOpen
           ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">TRUE (เปิด)</span>'
           : '<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-bold">FALSE (ปิด)</span>';
@@ -525,11 +648,12 @@
         tr.innerHTML = `
           <td class="p-2.5 font-mono font-bold text-slate-800">${ex.id}</td>
           <td class="p-2.5 text-slate-700">${ex.title || '-'}</td>
+          <td class="p-2.5">${roomBadge}</td>
           <td class="p-2.5 font-mono text-slate-600">Exam: ${ex.examPin || '-'} | Proctor: ${ex.proctorPin || '-'}</td>
           <td class="p-2.5">${statusBadge}</td>
           <td class="p-2.5">${driveBadge}</td>
           <td class="p-2.5 text-right">
-            <button type="button" class="btn-em-edit px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded font-semibold" data-id="${ex.id}">แก้ไข / อัปไฟล์</button>
+            <button type="button" class="btn-em-edit px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded font-semibold" data-id="${ex.id}">แก้ไขข้อสอบ</button>
           </td>
         `;
         tbody.appendChild(tr);
@@ -548,13 +672,287 @@
           document.getElementById('em-duration-min').value = ex.durationMinutes || 50;
           document.getElementById('em-is-open').value = ex.isOpen ? 'TRUE' : 'FALSE';
           document.getElementById('em-json-file').value = '';
-          pendingUploadJson = null;
-          const prev = document.getElementById('em-json-preview');
-          prev.className = 'mt-2 p-2.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-xs';
-          prev.innerText = ex.hasDriveFile
-            ? 'ℹ ชุดนี้มีไฟล์ JSON บน Drive อยู่แล้ว (เลือกไฟล์ใหม่เฉพาะกรณีต้องการเปลี่ยนโจทย์)'
-            : '⚠ ชุดนี้ยังไม่มีไฟล์ JSON บน Drive กรุณาเลือกไฟล์ .json เพื่ออัปโหลด';
+          renderRoomCheckboxes(ex.allowedRooms || ['ALL']);
+
+          const existingSet = liveExamSets[ex.id];
+          editingQuestions = existingSet && Array.isArray(existingSet.questions)
+            ? structuredClone(existingSet.questions)
+            : [];
+          renderVisualQuestionsEditor();
+          syncEditorSummaryAndRawJson();
+          switchEditorTab('visual');
         };
+      });
+    }
+
+    function buildExamJsonFromEditor() {
+      const id = document.getElementById('em-exam-id').value.trim() || 'new_exam';
+      const title = document.getElementById('em-title').value.trim() || id;
+      const subject = document.getElementById('em-subject').value.trim() || '';
+      const durationMin = Math.max(1, Number(document.getElementById('em-duration-min').value || 50));
+      const normalizedQs = editingQuestions.map((q, idx) => {
+        const base = {
+          id: idx + 1,
+          type: q.type === 'mcq' ? 'mcq' : 'constructed',
+          points: Number(q.points || 0),
+          isPisa: Boolean(q.isPisa),
+          promptHtml: String(q.promptHtml || '')
+        };
+        if (q.title) base.title = String(q.title);
+        if (base.type === 'mcq') {
+          base.choices = (q.choices && q.choices.length ? q.choices : [
+            { id: 'ก', label: '' }, { id: 'ข', label: '' }, { id: 'ค', label: '' }, { id: 'ง', label: '' }
+          ]).map((ch) => ({ id: String(ch.id || ''), label: String(ch.label || '') }));
+          base.correctChoice = String(q.correctChoice || 'ก');
+        } else {
+          if (q.answerHint) base.answerHint = String(q.answerHint);
+          base.requiresCanvas = true;
+        }
+        return base;
+      });
+      return {
+        id,
+        title,
+        subject,
+        durationSeconds: durationMin * 60,
+        totalPoints: normalizedQs.reduce((s, q) => s + Number(q.points || 0), 0),
+        questions: normalizedQs
+      };
+    }
+
+    function syncEditorSummaryAndRawJson() {
+      const mcqCount = editingQuestions.filter((q) => q.type === 'mcq').length;
+      const conCount = editingQuestions.length - mcqCount;
+      const totalPts = editingQuestions.reduce((s, q) => s + Number(q.points || 0), 0);
+      const preview = document.getElementById('em-json-preview');
+      if (preview) {
+        if (editingQuestions.length === 0) {
+          preview.className = 'text-[11px] font-semibold text-amber-700';
+          preview.innerText = 'ยังไม่มีข้อสอบในตัวแก้ไข (กด + เพิ่มข้อ หรืออัปโหลดไฟล์ .json)';
+        } else {
+          preview.className = 'text-[11px] font-semibold text-emerald-700';
+          preview.innerText = `✓ พร้อมบันทึก ${editingQuestions.length} ข้อ (ปรนัย ${mcqCount} / อัตนัย ${conCount}) • รวม ${totalPts} คะแนน`;
+        }
+      }
+      const rawArea = document.getElementById('em-raw-json');
+      if (rawArea && activeEditorTab !== 'json') {
+        rawArea.value = JSON.stringify(buildExamJsonFromEditor(), null, 2);
+      }
+    }
+
+    function switchEditorTab(tab) {
+      if (tab === 'json' && activeEditorTab === 'visual') {
+        document.getElementById('em-raw-json').value = JSON.stringify(buildExamJsonFromEditor(), null, 2);
+      }
+      activeEditorTab = tab;
+      const isVisual = tab === 'visual';
+      document.getElementById('em-visual-panel').classList.toggle('hidden', !isVisual);
+      document.getElementById('em-json-panel').classList.toggle('hidden', isVisual);
+      document.getElementById('btn-tab-visual').className = isVisual
+        ? 'px-3 py-1.5 rounded-lg font-bold bg-indigo-600 text-white text-xs'
+        : 'px-3 py-1.5 rounded-lg font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs';
+      document.getElementById('btn-tab-json').className = !isVisual
+        ? 'px-3 py-1.5 rounded-lg font-bold bg-indigo-600 text-white text-xs'
+        : 'px-3 py-1.5 rounded-lg font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs';
+    }
+
+    function addEditorQuestion(type) {
+      if (type === 'mcq') {
+        editingQuestions.push({
+          id: editingQuestions.length + 1,
+          type: 'mcq',
+          points: 1,
+          isPisa: false,
+          promptHtml: '',
+          choices: [
+            { id: 'ก', label: '' },
+            { id: 'ข', label: '' },
+            { id: 'ค', label: '' },
+            { id: 'ง', label: '' }
+          ],
+          correctChoice: 'ก'
+        });
+      } else {
+        editingQuestions.push({
+          id: editingQuestions.length + 1,
+          type: 'constructed',
+          points: 2,
+          isPisa: false,
+          promptHtml: '',
+          answerHint: '',
+          requiresCanvas: true
+        });
+      }
+      renderVisualQuestionsEditor();
+      syncEditorSummaryAndRawJson();
+    }
+
+    function renderVisualQuestionsEditor() {
+      const container = document.getElementById('em-questions-editor');
+      if (!container) return;
+      container.innerHTML = '';
+      if (editingQuestions.length === 0) {
+        container.innerHTML = '<div class="p-4 text-center text-slate-400 border border-dashed border-slate-200 rounded-lg">ยังไม่มีข้อสอบ — กดปุ่ม "+ เพิ่มข้อ" ด้านล่าง หรือเลือกแท็บ "อัปโหลดไฟล์ / Raw JSON"</div>';
+        return;
+      }
+
+      editingQuestions.forEach((q, idx) => {
+        const card = document.createElement('div');
+        card.className = 'border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-center justify-between flex-wrap gap-2';
+        header.innerHTML = `
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 rounded bg-slate-800 text-white font-bold text-[11px]">ข้อ ${idx + 1}</span>
+            <select class="q-type px-2 py-1 rounded border border-slate-300 bg-white text-xs font-semibold">
+              <option value="mcq" ${q.type === 'mcq' ? 'selected' : ''}>ปรนัย (ก–ง)</option>
+              <option value="constructed" ${q.type !== 'mcq' ? 'selected' : ''}>อัตนัย (วิธีทำ)</option>
+            </select>
+            <label class="inline-flex items-center gap-1 text-xs">
+              <span>คะแนน:</span>
+              <input type="number" step="0.5" min="0" value="${Number(q.points || 0)}" class="q-pts w-14 px-1.5 py-0.5 rounded border border-slate-300 bg-white font-mono text-xs">
+            </label>
+            <label class="inline-flex items-center gap-1 text-xs cursor-pointer">
+              <input type="checkbox" class="q-pisa rounded border-slate-300" ${q.isPisa ? 'checked' : ''}>
+              <span class="text-purple-700 font-semibold">PISA</span>
+            </label>
+          </div>
+          <div class="flex items-center gap-1">
+            <button type="button" class="q-preview-btn px-2 py-0.5 bg-white hover:bg-indigo-50 border border-slate-300 text-indigo-700 rounded text-[11px] font-semibold">👁 พรีวิว</button>
+            <button type="button" class="q-up px-2 py-0.5 bg-white hover:bg-slate-100 border border-slate-300 rounded text-[11px]" ${idx === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="q-down px-2 py-0.5 bg-white hover:bg-slate-100 border border-slate-300 rounded text-[11px]" ${idx === editingQuestions.length - 1 ? 'disabled' : ''}>↓</button>
+            <button type="button" class="q-del px-2 py-0.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 rounded text-[11px] font-semibold">🗑 ลบ</button>
+          </div>
+        `;
+        card.appendChild(header);
+
+        const promptInp = document.createElement('textarea');
+        promptInp.rows = 2;
+        promptInp.placeholder = 'พิมพ์โจทย์ (รองรับ LaTeX เช่น $x^2 + 1 = 0$ และ HTML <br>)...';
+        promptInp.className = 'w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono';
+        promptInp.value = q.promptHtml || '';
+        promptInp.oninput = () => {
+          q.promptHtml = promptInp.value;
+          syncEditorSummaryAndRawJson();
+        };
+        card.appendChild(promptInp);
+
+        const previewBox = document.createElement('div');
+        previewBox.className = 'hidden p-2.5 rounded-lg border border-indigo-200 bg-white text-xs text-slate-800';
+        card.appendChild(previewBox);
+
+        if (q.type === 'mcq') {
+          if (!Array.isArray(q.choices) || q.choices.length === 0) {
+            q.choices = [{ id: 'ก', label: '' }, { id: 'ข', label: '' }, { id: 'ค', label: '' }, { id: 'ง', label: '' }];
+          }
+          const choicesWrap = document.createElement('div');
+          choicesWrap.className = 'grid grid-cols-1 sm:grid-cols-2 gap-2';
+          q.choices.forEach((ch) => {
+            const row = document.createElement('div');
+            row.className = 'flex items-center gap-1.5';
+            row.innerHTML = `<span class="w-6 h-6 rounded-full bg-white border border-slate-300 flex items-center justify-center font-bold text-[11px] flex-shrink-0">${ch.id}</span>`;
+            const chInp = document.createElement('input');
+            chInp.type = 'text';
+            chInp.value = ch.label || '';
+            chInp.placeholder = `ตัวเลือก ${ch.id}`;
+            chInp.className = 'flex-1 px-2 py-1 rounded border border-slate-300 bg-white text-xs';
+            chInp.oninput = () => {
+              ch.label = chInp.value;
+              syncEditorSummaryAndRawJson();
+            };
+            row.appendChild(chInp);
+            choicesWrap.appendChild(row);
+          });
+          card.appendChild(choicesWrap);
+
+          const keyRow = document.createElement('div');
+          keyRow.className = 'flex items-center gap-2 pt-1';
+          keyRow.innerHTML = '<span class="font-bold text-emerald-700 text-xs">✓ เฉลยที่ถูกต้อง:</span>';
+          const keySel = document.createElement('select');
+          keySel.className = 'px-2.5 py-1 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 font-bold text-xs';
+          q.choices.forEach((ch) => {
+            const opt = document.createElement('option');
+            opt.value = ch.id;
+            opt.innerText = ch.id;
+            if ((q.correctChoice || 'ก') === ch.id) opt.selected = true;
+            keySel.appendChild(opt);
+          });
+          keySel.onchange = () => {
+            q.correctChoice = keySel.value;
+            syncEditorSummaryAndRawJson();
+          };
+          keyRow.appendChild(keySel);
+          card.appendChild(keyRow);
+        } else {
+          const hintInp = document.createElement('input');
+          hintInp.type = 'text';
+          hintInp.value = q.answerHint || '';
+          hintInp.placeholder = 'คำใบ้รูปแบบคำตอบ (เช่น เช่น {a} — ระวังอย่าใส่ตัวเลขเฉลยจริง)';
+          hintInp.className = 'w-full px-2.5 py-1 rounded border border-slate-300 bg-white text-xs';
+          hintInp.oninput = () => {
+            q.answerHint = hintInp.value;
+            syncEditorSummaryAndRawJson();
+          };
+          card.appendChild(hintInp);
+        }
+
+        // Bind header actions
+        header.querySelector('.q-type').onchange = (ev) => {
+          const newType = ev.target.value;
+          q.type = newType;
+          if (newType === 'mcq' && (!Array.isArray(q.choices) || q.choices.length === 0)) {
+            q.choices = [{ id: 'ก', label: '' }, { id: 'ข', label: '' }, { id: 'ค', label: '' }, { id: 'ง', label: '' }];
+            q.correctChoice = q.correctChoice || 'ก';
+          }
+          renderVisualQuestionsEditor();
+          syncEditorSummaryAndRawJson();
+        };
+        header.querySelector('.q-pts').oninput = (ev) => {
+          q.points = Number(ev.target.value || 0);
+          syncEditorSummaryAndRawJson();
+        };
+        header.querySelector('.q-pisa').onchange = (ev) => {
+          q.isPisa = ev.target.checked;
+          syncEditorSummaryAndRawJson();
+        };
+        header.querySelector('.q-preview-btn').onclick = () => {
+          const wasHidden = previewBox.classList.contains('hidden');
+          previewBox.classList.toggle('hidden', !wasHidden);
+          if (wasHidden) {
+            const choicesPreview = q.type === 'mcq'
+              ? '<div class="mt-2 space-y-1">' + (q.choices || []).map((c) => `<div><b>${c.id}.</b> ${c.label}</div>`).join('') + '</div>'
+              : '';
+            previewBox.innerHTML = `${q.promptHtml || ''}${choicesPreview}`;
+            if (window.renderMathInElement) {
+              renderMathInElement(previewBox, {
+                delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
+                throwOnError: false
+              });
+            }
+          }
+        };
+        header.querySelector('.q-up').onclick = () => {
+          if (idx > 0) {
+            [editingQuestions[idx - 1], editingQuestions[idx]] = [editingQuestions[idx], editingQuestions[idx - 1]];
+            renderVisualQuestionsEditor();
+            syncEditorSummaryAndRawJson();
+          }
+        };
+        header.querySelector('.q-down').onclick = () => {
+          if (idx < editingQuestions.length - 1) {
+            [editingQuestions[idx + 1], editingQuestions[idx]] = [editingQuestions[idx], editingQuestions[idx + 1]];
+            renderVisualQuestionsEditor();
+            syncEditorSummaryAndRawJson();
+          }
+        };
+        header.querySelector('.q-del').onclick = () => {
+          editingQuestions.splice(idx, 1);
+          renderVisualQuestionsEditor();
+          syncEditorSummaryAndRawJson();
+        };
+
+        container.appendChild(card);
       });
     }
 
@@ -563,8 +961,54 @@
       document.getElementById('em-form').reset();
       document.getElementById('em-duration-min').value = 50;
       document.getElementById('em-is-open').value = 'TRUE';
-      pendingUploadJson = null;
-      document.getElementById('em-json-preview').classList.add('hidden');
+      editingQuestions = [];
+      renderRoomCheckboxes(['ALL']);
+      renderVisualQuestionsEditor();
+      document.getElementById('em-raw-json').value = '';
+      syncEditorSummaryAndRawJson();
+      switchEditorTab('visual');
+    }
+
+    function downloadCurrentExamJson() {
+      const data = buildExamJsonFromEditor();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${data.id || 'exam'}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function loadParsedJsonIntoEditor(parsed) {
+      if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+        throw new Error('ไฟล์ต้องมี array ของ questions อย่างน้อย 1 ข้อ');
+      }
+      if (!document.getElementById('em-exam-id').value.trim() && parsed.id) {
+        document.getElementById('em-exam-id').value = parsed.id;
+      }
+      if (!document.getElementById('em-title').value.trim() && parsed.title) {
+        document.getElementById('em-title').value = parsed.title;
+      }
+      if (!document.getElementById('em-subject').value.trim() && parsed.subject) {
+        document.getElementById('em-subject').value = parsed.subject;
+      }
+      if (parsed.durationSeconds) {
+        document.getElementById('em-duration-min').value = Math.max(1, Math.round(Number(parsed.durationSeconds) / 60));
+      }
+      editingQuestions = structuredClone(parsed.questions);
+      renderVisualQuestionsEditor();
+      document.getElementById('em-raw-json').value = JSON.stringify(buildExamJsonFromEditor(), null, 2);
+      syncEditorSummaryAndRawJson();
+    }
+
+    function applyRawJsonToEditor() {
+      try {
+        const parsed = JSON.parse(document.getElementById('em-raw-json').value);
+        loadParsedJsonIntoEditor(parsed);
+        switchEditorTab('visual');
+      } catch (err) {
+        alert('❌ Raw JSON ไม่ถูกต้อง: ' + err.message);
+      }
     }
 
     function downloadTemplateExamJson() {
@@ -609,46 +1053,36 @@
 
     async function handleExamJsonFileSelect(e) {
       const file = e.target.files && e.target.files[0];
-      const preview = document.getElementById('em-json-preview');
-      pendingUploadJson = null;
-      if (!file) {
-        preview.classList.add('hidden');
-        return;
-      }
+      if (!file) return;
       try {
         const text = await file.text();
         const parsed = JSON.parse(text);
-        if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
-          throw new Error('ไฟล์ต้องมี array ของ questions อย่างน้อย 1 ข้อ');
-        }
-        const mcqCount = parsed.questions.filter((q) => q.type === 'mcq').length;
-        const conCount = parsed.questions.length - mcqCount;
-        const totalPts = parsed.questions.reduce((s, q) => s + Number(q.points || 0), 0);
-
-        if (!document.getElementById('em-exam-id').value.trim() && parsed.id) {
-          document.getElementById('em-exam-id').value = parsed.id;
-        }
-        if (!document.getElementById('em-title').value.trim() && parsed.title) {
-          document.getElementById('em-title').value = parsed.title;
-        }
-        if (!document.getElementById('em-subject').value.trim() && parsed.subject) {
-          document.getElementById('em-subject').value = parsed.subject;
-        }
-        if (parsed.durationSeconds) {
-          document.getElementById('em-duration-min').value = Math.max(1, Math.round(Number(parsed.durationSeconds) / 60));
-        }
-
-        pendingUploadJson = parsed;
-        preview.className = 'mt-2 p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs';
-        preview.innerText = `✓ ไฟล์ถูกต้อง: ทั้งหมด ${parsed.questions.length} ข้อ (ปรนัย ${mcqCount} ข้อ / อัตนัย ${conCount} ข้อ) • คะแนนรวม ${totalPts} คะแนน`;
+        loadParsedJsonIntoEditor(parsed);
+        switchEditorTab('visual');
       } catch (err) {
-        preview.className = 'mt-2 p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs';
-        preview.innerText = '❌ ไฟล์ JSON ไม่ถูกต้อง: ' + err.message;
+        alert('❌ ไฟล์ JSON ไม่ถูกต้อง: ' + err.message);
       }
     }
 
     async function handleSaveExamSetSubmit(e) {
       e.preventDefault();
+      let examJsonToSave = null;
+      if (activeEditorTab === 'json') {
+        const rawText = document.getElementById('em-raw-json').value.trim();
+        if (rawText) {
+          try {
+            const parsed = JSON.parse(rawText);
+            loadParsedJsonIntoEditor(parsed);
+            examJsonToSave = buildExamJsonFromEditor();
+          } catch (err) {
+            alert('❌ Raw JSON ไม่ถูกต้อง: ' + err.message);
+            return;
+          }
+        }
+      } else if (editingQuestions.length > 0) {
+        examJsonToSave = buildExamJsonFromEditor();
+      }
+
       const btn = document.getElementById('btn-em-save');
       btn.disabled = true;
       btn.innerText = 'กำลังบันทึกและอัปโหลด...';
@@ -662,7 +1096,8 @@
           proctorPin: document.getElementById('em-proctor-pin').value.trim(),
           durationMinutes: Number(document.getElementById('em-duration-min').value || 50),
           isOpen: document.getElementById('em-is-open').value === 'TRUE',
-          examJson: pendingUploadJson
+          allowedRooms: collectSelectedAllowedRooms(),
+          examJson: examJsonToSave
         });
         if (res.ok) {
           alert('✓ ' + (res.message || 'บันทึกชุดข้อสอบสำเร็จ'));

@@ -286,3 +286,75 @@ test('multi-exam tracking: submitting one exam allows taking another exam, enfor
   const retakeQuiz = await transport.login({ examId: 'quiz_m4_1', studentId: '40125', examPin: '1234' });
   assert.equal(retakeQuiz.ok, true);
 });
+
+test('room-scoped exams & 2-step lookupStudentExams: filters exams by student room, marks alreadySubmitted, and blocks cross-room login', async () => {
+  const storage = createFakeStorage();
+  const examSets = {};
+  const transport = createGasTransport({ examSets, storage });
+
+  await transport.saveExamSet({
+    teacherPin: 'T1',
+    examId: 'exam_room_1',
+    examPin: '1234',
+    proctorPin: '8888',
+    isOpen: true,
+    allowedRooms: ['ม.4/1'],
+    title: 'เฉพาะห้อง 4/1',
+    examJson: { questions: [{ id: 1, type: 'constructed', points: 2, promptHtml: 'Q1' }] }
+  });
+
+  await transport.saveExamSet({
+    teacherPin: 'T1',
+    examId: 'exam_room_2',
+    examPin: '1234',
+    proctorPin: '8888',
+    isOpen: true,
+    allowedRooms: ['ม.4/2'],
+    title: 'เฉพาะห้อง 4/2',
+    examJson: { questions: [{ id: 1, type: 'constructed', points: 2, promptHtml: 'Q2' }] }
+  });
+
+  await transport.saveExamSet({
+    teacherPin: 'T1',
+    examId: 'exam_all',
+    examPin: '1234',
+    proctorPin: '8888',
+    isOpen: true,
+    allowedRooms: ['ALL'],
+    title: 'สอบรวมทุกห้อง',
+    examJson: { questions: [{ id: 1, type: 'constructed', points: 2, promptHtml: 'Q3' }] }
+  });
+
+  // Student 40125 (ม.4/1) sees exam_room_1 and exam_all, NOT exam_room_2
+  const lookup40125 = await transport.lookupStudentExams('40125');
+  assert.equal(lookup40125.ok, true);
+  assert.equal(lookup40125.roomName, 'ม.4/1');
+  assert.equal(lookup40125.name, undefined, 'Must not expose student full name before Exam PIN');
+  const ids40125 = lookup40125.exams.map((e) => e.id);
+  assert.deepEqual(ids40125.sort(), ['exam_all', 'exam_room_1']);
+
+  // Attempting to force login to ม.4/2 exam from ม.4/1 student fails
+  const wrongRoomLogin = await transport.login({
+    examId: 'exam_room_2',
+    studentId: '40125',
+    examPin: '1234',
+    classroom: 'ม.4/1'
+  });
+  assert.equal(wrongRoomLogin.ok, false);
+
+  // Submit exam_room_1 -> lookupStudentExams marks it alreadySubmitted: true
+  const okLogin = await transport.login({ examId: 'exam_room_1', studentId: '40125', examPin: '1234' });
+  assert.equal(okLogin.ok, true);
+  await transport.submitExam({
+    examId: 'exam_room_1',
+    sessionToken: okLogin.sessionToken,
+    student: okLogin.student,
+    answers: {}
+  });
+
+  const lookupAfterSubmit = await transport.lookupStudentExams('40125');
+  const room1Item = lookupAfterSubmit.exams.find((e) => e.id === 'exam_room_1');
+  const allItem = lookupAfterSubmit.exams.find((e) => e.id === 'exam_all');
+  assert.equal(room1Item.alreadySubmitted, true);
+  assert.equal(allItem.alreadySubmitted, false);
+});

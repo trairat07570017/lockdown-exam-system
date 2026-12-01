@@ -32,9 +32,10 @@ function initialSetup() {
       "Drive File ID (JSON ข้อสอบ)",
       "ชื่อชุดข้อสอบ (Title)",
       "รายวิชา (Subject)",
-      "เวลา (นาที)"
+      "เวลา (นาที)",
+      "ห้องที่สอบ (Allowed Rooms)"
     ]);
-    cfgSheet.getRange(1, 1, 1, 8).setFontWeight("bold").setBackground("#dbeafe");
+    cfgSheet.getRange(1, 1, 1, 9).setFontWeight("bold").setBackground("#dbeafe");
   } else {
     ensureConfigColumns(cfgSheet);
   }
@@ -115,6 +116,7 @@ function doPost(e) {
     const action = data.action || "submitExam";
 
     if (action === "login") return handleLogin(data);
+    if (action === "lookupStudentExams") return handleLookupStudentExams(data);
     if (action === "getExamCatalog") return handleGetExamCatalog(data);
     if (action === "saveExamSet") return handleSaveExamSet(data);
     if (action === "studentLogout") return handleStudentLogout(data);
@@ -489,14 +491,65 @@ function ensureConfigColumns(cfgSheet) {
     "Drive File ID (JSON ข้อสอบ)",
     "ชื่อชุดข้อสอบ (Title)",
     "รายวิชา (Subject)",
-    "เวลา (นาที)"
+    "เวลา (นาที)",
+    "ห้องที่สอบ (Allowed Rooms)"
   ];
   const lastCol = cfgSheet.getLastColumn();
-  if (lastCol < 8) {
-    for (let c = Math.max(1, lastCol + 1); c <= 8; c++) {
+  if (lastCol < 9) {
+    for (let c = Math.max(1, lastCol + 1); c <= 9; c++) {
       cfgSheet.getRange(1, c).setValue(headers[c - 1]).setFontWeight("bold").setBackground("#dbeafe");
     }
   }
+}
+
+function parseAllowedRooms(rawCell) {
+  const raw = String(rawCell || "").trim();
+  if (!raw || raw.toUpperCase() === "ALL" || raw === "ทุกห้อง") {
+    return ["ALL"];
+  }
+  const seen = {};
+  const list = [];
+  raw.split(",").map(s => s.trim()).filter(Boolean).forEach(r => {
+    if (r.toUpperCase() === "ALL" || r === "ทุกห้อง") {
+      seen["ALL"] = true;
+    } else if (!seen[r]) {
+      seen[r] = true;
+      list.push(r);
+    }
+  });
+  if (seen["ALL"] || list.length === 0) return ["ALL"];
+  return list;
+}
+
+function formatAllowedRooms(roomsInput) {
+  if (Array.isArray(roomsInput)) {
+    return parseAllowedRooms(roomsInput.join(",")).join(", ");
+  }
+  return parseAllowedRooms(roomsInput).join(", ");
+}
+
+function isRoomAllowed(allowedRooms, studentRoom) {
+  if (!allowedRooms || allowedRooms.length === 0) return true;
+  if (allowedRooms.indexOf("ALL") !== -1) return true;
+  const cleanRoom = String(studentRoom || "").trim();
+  if (!cleanRoom) return false;
+  return allowedRooms.indexOf(cleanRoom) !== -1;
+}
+
+function collectRosterRooms(rosterSheet) {
+  if (!rosterSheet) return [];
+  const rows = rosterSheet.getDataRange().getValues();
+  const seen = {};
+  const rooms = [];
+  for (let i = 1; i < rows.length; i++) {
+    const rm = extractRoomName(rows[i][2]);
+    if (rm && !seen[rm]) {
+      seen[rm] = true;
+      rooms.push(rm);
+    }
+  }
+  rooms.sort();
+  return rooms;
 }
 
 function getOrCreateExamBankFolder() {
@@ -595,16 +648,105 @@ function gradeMcqOnServer(examObj, answers) {
   return Math.round(score * 100) / 100;
 }
 
+function handleLookupStudentExams(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+
+  const studentId = String(data.studentId || "").trim();
+  if (!studentId) {
+    return jsonResponse({ ok: false, error: "กรุณากรอกรหัสประจำตัวนักเรียน" });
+  }
+  if (!rosterSheet) {
+    return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
+  }
+
+  const rRows = rosterSheet.getDataRange().getValues();
+  let studentRoom = "";
+  let submittedExams = [];
+  let foundStudent = false;
+  for (let i = 1; i < rRows.length; i++) {
+    if (String(rRows[i][0] || "").trim() === studentId) {
+      foundStudent = true;
+      studentRoom = extractRoomName(rRows[i][2]);
+      submittedExams = parseSubmittedExamIds(rRows[i][5]);
+      break;
+    }
+  }
+  if (!foundStudent) {
+    return jsonResponse({
+      ok: false,
+      error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน กรุณาตรวจสอบอีกครั้ง"
+    });
+  }
+
+  const exams = [];
+  if (cfgSheet) {
+    const cfgRows = cfgSheet.getDataRange().getValues();
+    for (let i = 1; i < cfgRows.length; i++) {
+      const r = cfgRows[i];
+      const id = String(r[0] || "").trim();
+      if (!id) continue;
+      const upper = id.toUpperCase();
+      if (upper === "MASTER_PIN" || upper === "MASTER PIN" || upper === "รหัสปลดล็อก" || upper === "PROCTOR_PIN") continue;
+
+      const isOpen = !(r[2] === false || String(r[2]).toUpperCase() === "FALSE");
+      if (!isOpen) continue;
+
+      const allowedRooms = parseAllowedRooms(r[8]);
+      if (!isRoomAllowed(allowedRooms, studentRoom)) continue;
+
+      const fileId = String(r[4] || "").trim();
+      let title = String(r[5] || "").trim();
+      let subject = String(r[6] || "").trim();
+      let durationMinutes = Number(r[7] || 0);
+      if (!title || !subject || !durationMinutes) {
+        const loaded = loadExamObject(cfgSheet, id, i + 1, fileId);
+        if (loaded && loaded.examObj) {
+          if (!title) title = String(loaded.examObj.title || id);
+          if (!subject) subject = String(loaded.examObj.subject || "");
+          if (!durationMinutes && loaded.examObj.durationSeconds) {
+            durationMinutes = Math.round(Number(loaded.examObj.durationSeconds) / 60);
+          }
+        }
+      }
+
+      exams.push({
+        id: id,
+        title: title || id,
+        subject: subject || "",
+        durationSeconds: (durationMinutes > 0 ? durationMinutes : 50) * 60,
+        alreadySubmitted: submittedExams.indexOf(id) !== -1
+      });
+    }
+  }
+
+  // คืนเฉพาะห้องเรียนและรายการชุดข้อสอบของห้องนั้น (ยังไม่คืนชื่อ-นามสกุลจนกว่าจะกรอก Exam PIN ผ่าน)
+  return jsonResponse({
+    ok: true,
+    studentId: studentId,
+    roomName: studentRoom || "-",
+    exams: exams
+  });
+}
+
 function handleGetExamCatalog(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
   const isTeacher = Boolean(data.teacherPin);
   if (isTeacher) {
     const auth = verifyTeacherAccess(ss, data.teacherPin);
     if (!auth.ok) return jsonResponse(auth);
   }
+  const availableRooms = isTeacher ? collectRosterRooms(rosterSheet) : undefined;
   if (!cfgSheet) {
-    return jsonResponse({ ok: true, exams: [], examSets: isTeacher ? {} : undefined });
+    return jsonResponse({
+      ok: true,
+      exams: [],
+      availableRooms: availableRooms,
+      examSets: isTeacher ? {} : undefined
+    });
   }
 
   const rows = cfgSheet.getDataRange().getValues();
@@ -626,6 +768,7 @@ function handleGetExamCatalog(data) {
     let title = String(r[5] || "").trim();
     let subject = String(r[6] || "").trim();
     let durationMinutes = Number(r[7] || 0);
+    const allowedRooms = parseAllowedRooms(r[8]);
     let loaded = null;
 
     if (!title || !subject || !durationMinutes || (isTeacher && data.includeExamSets)) {
@@ -648,7 +791,8 @@ function handleGetExamCatalog(data) {
       subject: subject || "",
       durationSeconds: (durationMinutes > 0 ? durationMinutes : 50) * 60,
       durationMinutes: durationMinutes > 0 ? durationMinutes : 50,
-      isOpen: isOpen
+      isOpen: isOpen,
+      allowedRooms: allowedRooms
     };
 
     if (isTeacher) {
@@ -662,8 +806,11 @@ function handleGetExamCatalog(data) {
   }
 
   const out = { ok: true, exams: exams };
-  if (isTeacher && data.includeExamSets) {
-    out.examSets = examSets;
+  if (isTeacher) {
+    out.availableRooms = availableRooms;
+    if (data.includeExamSets) {
+      out.examSets = examSets;
+    }
   }
   return jsonResponse(out);
 }
@@ -778,9 +925,10 @@ function handleSaveExamSet(data) {
   if (!durationMinutes || durationMinutes <= 0) durationMinutes = 50;
   if (!title) title = examId;
 
-  const rowValues = [examId, examPin, isOpen, proctorPin, savedFileId, title, subject, durationMinutes];
+  const allowedRoomsText = formatAllowedRooms(data.allowedRooms);
+  const rowValues = [examId, examPin, isOpen, proctorPin, savedFileId, title, subject, durationMinutes, allowedRoomsText];
   if (targetRowIdx > 0) {
-    cfgSheet.getRange(targetRowIdx, 1, 1, 8).setValues([rowValues]);
+    cfgSheet.getRange(targetRowIdx, 1, 1, 9).setValues([rowValues]);
   } else {
     cfgSheet.appendRow(rowValues);
   }
@@ -809,8 +957,9 @@ function handleLogin(data) {
 
   let foundRowIdx = -1;
   let foundFileId = "";
+  let allowedRooms = ["ALL"];
 
-  // ตรวจสอบ Exam PIN
+  // ตรวจสอบ Exam PIN และสิทธิ์ห้องเรียนที่กำหนด
   if (cfgSheet) {
     const cfgRows = cfgSheet.getDataRange().getValues();
     let foundExam = null;
@@ -819,6 +968,7 @@ function handleLogin(data) {
         foundExam = cfgRows[i];
         foundRowIdx = i + 1;
         foundFileId = String(cfgRows[i][4] || "").trim();
+        allowedRooms = parseAllowedRooms(cfgRows[i][8]);
         break;
       }
     }
@@ -871,6 +1021,15 @@ function handleLogin(data) {
         }
         studentInfo.name = String(rRows[i][1] || "").trim() || studentInfo.name;
         studentInfo.classroom = String(rRows[i][2] || "").trim() || studentInfo.classroom;
+
+        // 0. ตรวจสอบสิทธิ์เข้าสอบของห้องเรียน
+        const studentRoom = extractRoomName(studentInfo.classroom);
+        if (!isRoomAllowed(allowedRooms, studentRoom)) {
+          return jsonResponse({
+            ok: false,
+            error: `ชุดข้อสอบ ${examId} ไม่ได้เปิดให้ห้อง ${studentRoom || '-'} เข้าสอบ`
+          });
+        }
 
         // 1. ตรวจสอบการส่งข้อสอบซ้ำเฉพาะชุดข้อสอบ (examId) ที่กำลังจะเข้าสอบ
         const submittedExams = parseSubmittedExamIds(rRows[i][5]);

@@ -102,9 +102,54 @@ export function createGasTransport({
     return { isOnline: true, examId: '', raw: tok };
   }
 
+  function parseAllowedRoomsList(roomsInput) {
+    if (!roomsInput) return ['ALL'];
+    const arr = Array.isArray(roomsInput)
+      ? roomsInput.map((r) => String(r || '').trim()).filter(Boolean)
+      : String(roomsInput).split(',').map((r) => r.trim()).filter(Boolean);
+    if (arr.length === 0 || arr.some((r) => r.toUpperCase() === 'ALL' || r === 'ทุกห้อง')) return ['ALL'];
+    return [...new Set(arr)];
+  }
+
+  function isDemoRoomAllowed(allowedRooms, studentRoom) {
+    const list = parseAllowedRoomsList(allowedRooms);
+    if (list.includes('ALL')) return true;
+    return list.includes(String(studentRoom || '').trim());
+  }
+
+  const demoStudentRooms = { '40125': 'ม.4/1', '40126': 'ม.4/2' };
+
   return {
     isDemoMode() {
       return !gasUrl;
+    },
+
+    async lookupStudentExams(studentId) {
+      const cleanId = String(studentId || '').trim();
+      if (!cleanId) {
+        return { ok: false, error: 'กรุณากรอกรหัสประจำตัวนักเรียน' };
+      }
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'lookupStudentExams', studentId: cleanId });
+      }
+      const roomName = demoStudentRooms[cleanId] || 'ม.4/1';
+      const submittedMap = loadDemoSubmittedExams();
+      const submittedList = submittedMap[cleanId] || [];
+      const exams = Object.values(examSets)
+        .filter((ex) => ex.isOpen !== false && isDemoRoomAllowed(ex.allowedRooms, roomName))
+        .map((ex) => ({
+          id: ex.id,
+          title: ex.title || ex.id,
+          subject: ex.subject || '',
+          durationSeconds: ex.durationSeconds || 3000,
+          alreadySubmitted: submittedList.includes(ex.id)
+        }));
+      return {
+        ok: true,
+        studentId: cleanId,
+        roomName,
+        exams
+      };
     },
 
     async login({ examId, studentId, password, examPin, studentName, classroom }) {
@@ -123,6 +168,15 @@ export function createGasTransport({
       // Demo Mode Login
       if (examPin !== defaultExamPin) {
         return { ok: false, error: `รหัสเข้าสอบ (Exam PIN) ไม่ถูกต้อง (โหมดทดสอบใช้ ${defaultExamPin})` };
+      }
+
+      const resolvedRoom = (classroom || demoStudentRooms[studentId] || 'ม.4/1').replace(/\s*เลขที่.*$/i, '').trim();
+      const targetExamObj = examSets[examId] || null;
+      if (targetExamObj && !isDemoRoomAllowed(targetExamObj.allowedRooms, resolvedRoom)) {
+        return {
+          ok: false,
+          error: `ชุดข้อสอบ ${examId} ไม่ได้เปิดให้ห้อง ${resolvedRoom} เข้าสอบ`
+        };
       }
 
       const submittedMap = loadDemoSubmittedExams();
@@ -183,13 +237,17 @@ export function createGasTransport({
         subject: ex.subject || '',
         durationSeconds: ex.durationSeconds || 3000,
         durationMinutes: Math.round((ex.durationSeconds || 3000) / 60),
-        isOpen: true,
+        isOpen: ex.isOpen !== false,
+        allowedRooms: parseAllowedRoomsList(ex.allowedRooms),
         examPin: teacherPin ? defaultExamPin : undefined,
         proctorPin: teacherPin ? '' : undefined,
         hasDriveFile: true
       }));
       const out = { ok: true, exams };
-      if (teacherPin && includeExamSets) out.examSets = { ...examSets };
+      if (teacherPin) {
+        out.availableRooms = ['ม.4/1', 'ม.4/2'];
+        if (includeExamSets) out.examSets = { ...examSets };
+      }
       return out;
     },
 
@@ -199,6 +257,7 @@ export function createGasTransport({
       examPin = '',
       proctorPin = '',
       isOpen = true,
+      allowedRooms = ['ALL'],
       title = '',
       subject = '',
       durationMinutes = 50,
@@ -212,19 +271,29 @@ export function createGasTransport({
           examPin,
           proctorPin,
           isOpen,
+          allowedRooms,
           title,
           subject,
           durationMinutes,
           examJson
         });
       }
+      const normalizedRooms = parseAllowedRoomsList(allowedRooms);
       if (examJson) {
         const parsed = typeof examJson === 'string' ? JSON.parse(examJson) : structuredClone(examJson);
         parsed.id = examId;
         if (title) parsed.title = title;
         if (subject) parsed.subject = subject;
         if (durationMinutes > 0) parsed.durationSeconds = durationMinutes * 60;
+        parsed.isOpen = isOpen;
+        parsed.allowedRooms = normalizedRooms;
         examSets[examId] = parsed;
+      } else if (examSets[examId]) {
+        examSets[examId].isOpen = isOpen;
+        examSets[examId].allowedRooms = normalizedRooms;
+        if (title) examSets[examId].title = title;
+        if (subject) examSets[examId].subject = subject;
+        if (durationMinutes > 0) examSets[examId].durationSeconds = durationMinutes * 60;
       }
       return { ok: true, examId, message: `บันทึกชุดข้อสอบ ${examId} ในโหมดทดสอบเรียบร้อยแล้ว` };
     },
