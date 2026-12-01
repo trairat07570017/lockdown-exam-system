@@ -104,10 +104,15 @@ export function evaluateViewportIntegrity({
     };
   }
 
+  const expectedNonIPadWidth = availWidth > 0
+    ? (availHeight > 0 && orientation === 'portrait' ? Math.min(availWidth, availHeight) : availWidth)
+    : 0;
+
   // On desktop/non-iPad with outerWidth available, browser zoom (Ctrl+/Ctrl-/pinch) shrinks innerWidth
   // while leaving the OS browser window width (outerWidth) intact. Only catch real window shrinking.
   if (outerWidth > 0 && lastOuterWidth > 0) {
-    if (!orientationChanged && !inRotationGrace && outerWidth < lastOuterWidth * 0.85 && (lastOuterWidth - outerWidth) >= 80) {
+    const isOuterFullScreen = expectedNonIPadWidth > 0 && outerWidth >= expectedNonIPadWidth * 0.85;
+    if (!orientationChanged && !inRotationGrace && !isOuterFullScreen && outerWidth < lastOuterWidth * 0.85 && (lastOuterWidth - outerWidth) >= 80) {
       return {
         violation: true,
         reason: 'ตรวจพบความกว้างหน้าจอลดลงผิดปกติ (Split View / ย่อหน้าต่าง)',
@@ -118,7 +123,8 @@ export function evaluateViewportIntegrity({
       };
     }
   } else if (!orientationChanged && !inRotationGrace && !dprChanged && viewportScale <= 1.05 && lastWidth > 0) {
-    if (innerWidth < lastWidth * 0.85 && (lastWidth - innerWidth) >= 80) {
+    const isAtFullScreenWidth = expectedNonIPadWidth > 0 && innerWidth >= expectedNonIPadWidth * 0.85;
+    if (!isAtFullScreenWidth && innerWidth < lastWidth * 0.85 && (lastWidth - innerWidth) >= 80) {
       return {
         violation: true,
         reason: 'ตรวจพบความกว้างหน้าจอลดลงผิดปกติ (Split View / ย่อหน้าต่าง)',

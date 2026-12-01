@@ -253,7 +253,22 @@ test('allows iPad/desktop pinch-zoom in and out and desktop page zoom without fa
   });
   assert.equal(desktopWindowSplit.violation, true);
 
-  // 6. iPad portrait keyboard opens on browser lacking screen.orientation / window.orientation
+  // 6. Returning from browser zoom-out (e.g., 50% -> 100%, width 2560 -> 1280 = full availWidth) even without outerWidth
+  const resetFromZoomOut = evaluateViewportIntegrity({
+    innerWidth: 1280,
+    innerHeight: 800,
+    availWidth: 1280,
+    availHeight: 800,
+    isIPad: false,
+    lastWidth: 2560,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 6975
+  });
+  assert.equal(resetFromZoomOut.violation, false);
+
+  // 7. iPad portrait keyboard opens on browser lacking screen.orientation / window.orientation
   const kbNoOrientationApi = evaluateViewportIntegrity({
     innerWidth: 820,
     innerHeight: 520,

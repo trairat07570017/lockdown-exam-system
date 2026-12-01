@@ -417,10 +417,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs';
-    import { EXAM_SETS } from './js/exam_sets.mjs';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard } from './js/lockdown_guards.mjs';
+    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261201-4';
+    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261201-4';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-4';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard } from './js/lockdown_guards.mjs?v=20261201-4';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
