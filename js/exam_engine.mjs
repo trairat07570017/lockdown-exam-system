@@ -208,6 +208,9 @@ export function createExamEngine({
     if (state.phase === 'SUBMITTED') {
       return { ok: true, receipt: state.submissionReceipt };
     }
+    if (state.phase === 'SUBMITTING') {
+      return { ok: false, inProgress: true, error: 'กำลังส่งข้อมูลข้อสอบ กรุณารอสักครู่' };
+    }
     const prevPhase = state.phase;
     state.phase = 'SUBMITTING';
 

@@ -243,3 +243,55 @@ test('fail-closed: reject unlock with empty or default 9999 PIN when no masterPi
   assert.equal(attemptLogout.ok, false);
   assert.equal(attemptLogout.code, 'STUDENT_LOGOUT_FORBIDDEN');
 });
+
+test('prevents duplicate concurrent submitExam calls and preserves SUBMITTED state across F5 reload', async () => {
+  const storage = createFakeStorage();
+  let resolveSubmit;
+  const transport = {
+    async login({ studentId }) {
+      return { ok: true, sessionToken: `tok_${studentId}`, student: { id: studentId, name: 'สมหญิง', classroom: 'ม.4/1' } };
+    },
+    submitExam() {
+      return new Promise((resolve) => {
+        resolveSubmit = resolve;
+      });
+    }
+  };
+
+  const engine = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    storage,
+    transport
+  });
+
+  await engine.login({ studentId: '40129', examPin: '1234' });
+  engine.startExam();
+  engine.recordAnswer(0, { textValue: '42' });
+
+  // Start first submission (remains in SUBMITTING until resolved)
+  const firstSubmitPromise = engine.submitExam({ '0': 'data:image/png;base64,AAA' });
+  assert.equal(engine.getState().phase, 'SUBMITTING');
+
+  // Second concurrent submitExam call must be rejected cleanly
+  const dupRes = await engine.submitExam({ '0': 'data:image/png;base64,AAA' });
+  assert.equal(dupRes.ok, false);
+  assert.equal(dupRes.inProgress, true);
+
+  resolveSubmit({ ok: true, submissionId: 'sub_999', message: 'ส่งเรียบร้อย' });
+  const firstRes = await firstSubmitPromise;
+  assert.equal(firstRes.ok, true);
+  assert.equal(engine.getState().phase, 'SUBMITTED');
+
+  // Simulate F5 reload after SUBMITTED -> restores SUBMITTED phase & receipt
+  const reloadedEngine = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    storage,
+    transport
+  });
+  assert.equal(reloadedEngine.restoreSession(), true);
+  assert.equal(reloadedEngine.getState().phase, 'SUBMITTED');
+  assert.equal(reloadedEngine.getState().submissionReceipt.submissionId, 'sub_999');
+  assert.equal(reloadedEngine.getState().answers[0].textValue, '42');
+});

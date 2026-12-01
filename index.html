@@ -291,7 +291,7 @@
       </div>
 
       <div id="retry-banner" class="hidden bg-amber-50 border border-amber-300 rounded-xl p-4 mb-5 text-center">
-        <p class="text-sm font-bold text-amber-800 mb-2">⚠ ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ในขณะนี้ (ข้อมูลถูกเซฟในเครื่องอย่างปลอดภัยแล้ว)</p>
+        <p id="retry-banner-msg" class="text-sm font-bold text-amber-800 mb-2">⚠ ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ในขณะนี้ (ข้อมูลถูกเซฟในเครื่องอย่างปลอดภัยแล้ว)</p>
         <button id="btn-retry-submit" class="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold rounded-lg">ลองส่งอีกครั้ง (Retry Submit)</button>
       </div>
 
@@ -360,6 +360,7 @@
     let currentColor = '#1e293b';
     let currentStroke = null;
     let renderedPngCache = {};
+    let pendingSubmitPngs = null;
     let isSubmitting = false;
     let securityAttached = false;
 
@@ -380,6 +381,11 @@
           if (st.phase === 'LOCKED') {
             showLockoutModal(st);
           }
+          return true;
+        }
+        if (st.phase === 'SUBMITTED') {
+          const restoredPngs = renderAllStrokePngs(st);
+          renderResultScreen(st, restoredPngs, st.submissionReceipt || { ok: true, message: 'ส่งข้อสอบเรียบร้อยแล้ว' });
           return true;
         }
       }
@@ -857,19 +863,19 @@
       ctx.lineJoin = 'round';
     }
 
-    function drawSegment(strk, p1, p2) {
-      ctx.beginPath();
+    function drawSegment(strk, p1, p2, targetCtx = ctx) {
+      targetCtx.beginPath();
       if (strk.tool === 'eraser') {
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.lineWidth = 18;
+        targetCtx.globalCompositeOperation = 'destination-out';
+        targetCtx.lineWidth = 18;
       } else {
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.strokeStyle = strk.color;
-        ctx.lineWidth = strk.width;
+        targetCtx.globalCompositeOperation = 'source-over';
+        targetCtx.strokeStyle = strk.color;
+        targetCtx.lineWidth = strk.width;
       }
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.stroke();
+      targetCtx.moveTo(p1.x, p1.y);
+      targetCtx.lineTo(p2.x, p2.y);
+      targetCtx.stroke();
     }
 
     function redrawCanvasFromState(idx) {
@@ -884,6 +890,50 @@
           drawSegment(strk, strk.points[i - 1], strk.points[i]);
         }
       });
+    }
+
+    function renderStrokesToDataUrl(strokes) {
+      let maxX = 600;
+      let maxY = 400;
+      strokes.forEach((strk) => {
+        (strk.points || []).forEach((pt) => {
+          if (pt.x + 20 > maxX) maxX = pt.x + 20;
+          if (pt.y + 20 > maxY) maxY = pt.y + 20;
+        });
+      });
+      const offscreen = document.createElement('canvas');
+      offscreen.width = Math.ceil(maxX);
+      offscreen.height = Math.ceil(maxY);
+      const offCtx = offscreen.getContext('2d');
+      offCtx.lineCap = 'round';
+      offCtx.lineJoin = 'round';
+      strokes.forEach((strk) => {
+        if (!strk.points || !strk.points.length) return;
+        for (let i = 1; i < strk.points.length; i++) {
+          drawSegment(strk, strk.points[i - 1], strk.points[i], offCtx);
+        }
+      });
+      return offscreen.toDataURL('image/png');
+    }
+
+    function renderAllStrokePngs(st) {
+      const examVisible = !document.getElementById('exam-screen').classList.contains('hidden');
+      if (examVisible && canvas) {
+        captureCanvasPng(st.currentQIndex);
+      }
+      const allPngs = { ...renderedPngCache };
+      for (const qIdx in st.strokeHistory) {
+        const strokes = st.strokeHistory[qIdx] || [];
+        if (strokes.length > 0 && !allPngs[qIdx]) {
+          if (examVisible && canvas) {
+            redrawCanvasFromState(Number(qIdx));
+            allPngs[qIdx] = canvas.toDataURL('image/png');
+          } else {
+            allPngs[qIdx] = renderStrokesToDataUrl(strokes);
+          }
+        }
+      }
+      return allPngs;
     }
 
     function captureCanvasPng(idx) {
@@ -930,38 +980,13 @@
 
     document.getElementById('btn-retry-submit').onclick = () => performSubmit();
 
-    async function performSubmit() {
-      // 1. Immediately flag submitting to disable security violation triggers
-      isSubmitting = true;
-      clearInterval(timerInterval);
-      clearInterval(guardInterval);
-
-      const st = engine.getState();
-      captureCanvasPng(st.currentQIndex);
-
-      // Render any drawn canvases from previous questions if restored from localStorage after F5
-      const allPngs = { ...renderedPngCache };
-      for (const qIdx in st.strokeHistory) {
-        if ((st.strokeHistory[qIdx] || []).length > 0 && !allPngs[qIdx]) {
-          redrawCanvasFromState(Number(qIdx));
-          allPngs[qIdx] = canvas.toDataURL('image/png');
-        }
-      }
-
-      // Safely exit fullscreen without triggering exitFullscreen security listener
-      await exitAppFullscreen();
-
+    function renderResultScreen(afterState, allPngs, res) {
+      document.getElementById('login-screen').classList.add('hidden');
+      document.getElementById('agreement-screen').classList.add('hidden');
       document.getElementById('exam-screen').classList.add('hidden');
       document.getElementById('watermark-layer').classList.add('hidden');
       document.getElementById('lockout-modal').classList.add('hidden');
       document.getElementById('result-screen').classList.remove('hidden');
-
-      document.getElementById('result-title').innerText = 'กำลังส่งข้อมูลข้อสอบ...';
-      document.getElementById('result-subtitle').innerText = 'กรุณารอสักครู่ อย่าเพิ่งปิดหน้าต่าง';
-      document.getElementById('retry-banner').classList.add('hidden');
-
-      const res = await engine.submitExam(allPngs);
-      const afterState = engine.getState();
 
       document.getElementById('res-student-name').innerText = `${afterState.student.name} (${afterState.student.id})`;
       const ansCount = Object.values(afterState.answers).filter((a) => a && (a.choiceId || a.textValue)).length;
@@ -986,19 +1011,71 @@
         previews.appendChild(div);
       });
 
-      if (res.ok) {
+      const retryBanner = document.getElementById('retry-banner');
+      const retryMsg = document.getElementById('retry-banner-msg');
+
+      if (res && res.ok) {
         document.getElementById('result-title').innerText = 'ส่งข้อสอบเรียบร้อยแล้ว!';
         document.getElementById('result-subtitle').innerText = res.message || 'บันทึกข้อมูลสำเร็จ';
         document.getElementById('result-icon').className = 'w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl font-bold';
         document.getElementById('result-icon').innerText = '✓';
+        retryBanner.classList.add('hidden');
       } else {
-        document.getElementById('result-title').innerText = res.networkError ? 'ส่งไม่สำเร็จ (รอเชื่อมต่อ)' : 'พบปัญหาในการส่ง';
-        document.getElementById('result-subtitle').innerText = res.error || '';
+        const isNetErr = Boolean(res && res.networkError);
+        const allowRetry = !(res && res.code === 'SESSION_INVALIDATED');
+        document.getElementById('result-title').innerText = isNetErr ? 'ส่งไม่สำเร็จ (รอเชื่อมต่อ)' : 'พบปัญหาในการส่ง';
+        document.getElementById('result-subtitle').innerText = (res && res.error) || '';
         document.getElementById('result-icon').className = 'w-16 h-16 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl font-bold';
         document.getElementById('result-icon').innerText = '!';
-        if (res.networkError) {
-          document.getElementById('retry-banner').classList.remove('hidden');
+        retryMsg.innerText = isNetErr
+          ? '⚠ ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ในขณะนี้ (ข้อมูลถูกเซฟในเครื่องอย่างปลอดภัยแล้ว)'
+          : '⚠ การส่งข้อมูลยังไม่สำเร็จ (ข้อมูลคำตอบยังถูกบันทึกในเครื่องอย่างปลอดภัย) กรุณากดลองส่งอีกครั้ง';
+        retryBanner.classList.toggle('hidden', !allowRetry);
+      }
+    }
+
+    async function performSubmit() {
+      if (isSubmitting || !engine) return;
+      // 1. Immediately flag submitting to disable security violation triggers
+      isSubmitting = true;
+      clearInterval(timerInterval);
+      clearInterval(guardInterval);
+      const retryBtn = document.getElementById('btn-retry-submit');
+      if (retryBtn) retryBtn.disabled = true;
+
+      let allPngs = pendingSubmitPngs || {};
+      try {
+        const st = engine.getState();
+        if (!pendingSubmitPngs) {
+          allPngs = renderAllStrokePngs(st);
+          pendingSubmitPngs = allPngs;
         }
+
+        document.getElementById('exam-screen').classList.add('hidden');
+        document.getElementById('watermark-layer').classList.add('hidden');
+        document.getElementById('lockout-modal').classList.add('hidden');
+        document.getElementById('result-screen').classList.remove('hidden');
+
+        document.getElementById('result-title').innerText = 'กำลังส่งข้อมูลข้อสอบ...';
+        document.getElementById('result-subtitle').innerText = 'กรุณารอสักครู่ อย่าเพิ่งปิดหน้าต่าง';
+        document.getElementById('retry-banner').classList.add('hidden');
+
+        const res = await engine.submitExam(allPngs);
+        const afterState = engine.getState();
+        if (res && res.ok) {
+          pendingSubmitPngs = null;
+        }
+        renderResultScreen(afterState, allPngs, res);
+      } catch (err) {
+        const afterState = engine.getState();
+        renderResultScreen(afterState, allPngs, {
+          ok: false,
+          networkError: true,
+          error: err && err.message ? err.message : 'เกิดข้อผิดพลาดระหว่างการส่งข้อสอบ'
+        });
+      } finally {
+        isSubmitting = false;
+        if (retryBtn) retryBtn.disabled = false;
       }
     }
   </script>
