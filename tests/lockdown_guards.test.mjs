@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity } from '../js/lockdown_guards.mjs';
+import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, createFocusGuard } from '../js/lockdown_guards.mjs';
 
 test('detectInAppBrowser blocks LINE and social WebViews while allowing Safari/Chrome', () => {
   assert.deepEqual(
@@ -165,4 +165,107 @@ test('detects iPad Split View (50/50, 2/3, initial split) and desktop window shr
     nowMs: 5000
   });
   assert.equal(desktopShrink.violation, true);
+});
+
+test('ignores pinch-zoom during scroll while still catching zoomed-in Split View and keyboard height drop without orientation API', () => {
+  // Student accidentally pinch-zooms 1.35x while scrolling on iPad fullscreen (1180 / 1.35 = 874)
+  const pinchZoomScroll = evaluateViewportIntegrity({
+    innerWidth: 874,
+    innerHeight: 607,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    viewportScale: 1.35,
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 6000
+  });
+  assert.equal(pinchZoomScroll.violation, false);
+
+  // Student zooms inside 50/50 Split View (585 / 1.5 = 390, scale = 1.5 -> effective 585 < 1180 * 0.85)
+  const zoomedSplit = evaluateViewportIntegrity({
+    innerWidth: 390,
+    innerHeight: 540,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    viewportScale: 1.5,
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 6500
+  });
+  assert.equal(zoomedSplit.violation, true);
+
+  // iPad portrait keyboard opens on browser lacking screen.orientation / window.orientation
+  const kbNoOrientationApi = evaluateViewportIntegrity({
+    innerWidth: 820,
+    innerHeight: 520,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: '',
+    legacyOrientation: null,
+    isIPad: true,
+    lastWidth: 820,
+    lastOrientation: 'portrait',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 7000
+  });
+  assert.equal(kbNoOrientationApi.violation, false);
+});
+
+test('createFocusGuard prevents false lockouts on brief tap/scroll blur while catching sustained blur or hidden tab', () => {
+  let active = true;
+  let hidden = false;
+  let focused = true;
+  const blurStates = [];
+  const violations = [];
+  let timerId = 0;
+  const timers = new Map();
+
+  const guard = createFocusGuard({
+    graceMs: 450,
+    isActive: () => active,
+    isHidden: () => hidden,
+    hasFocus: () => focused,
+    onPrivacyBlur: (v) => blurStates.push(v),
+    onViolation: (r) => violations.push(r),
+    setTimer: (fn) => {
+      const id = ++timerId;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimer: (id) => timers.delete(id)
+  });
+
+  // 1. Transient blur (e.g., tapping button / dismissing Safari keyboard bar) then immediate refocus
+  focused = false;
+  guard.handleWindowBlur();
+  assert.deepEqual(blurStates, [true]);
+  assert.equal(violations.length, 0);
+
+  focused = true;
+  guard.handleWindowFocus();
+  assert.deepEqual(blurStates, [true, false]);
+  assert.equal(timers.size, 0);
+  assert.equal(violations.length, 0);
+
+  // 2. Sustained focus loss (Slide Over / external app) -> triggers violation after grace timer
+  focused = false;
+  guard.handleWindowBlur();
+  const [firstTimerFn] = [...timers.values()];
+  firstTimerFn();
+  assert.equal(violations.length, 1);
+
+  // 3. Tab hidden -> immediate violation without waiting for timer
+  focused = true;
+  hidden = true;
+  guard.checkHeartbeat();
+  assert.equal(violations.length, 2);
 });

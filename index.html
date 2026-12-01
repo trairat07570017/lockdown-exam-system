@@ -63,6 +63,12 @@
       white-space: nowrap;
     }
     canvas { touch-action: none; }
+    canvas.scroll-mode { touch-action: pan-y; pointer-events: none; }
+    button, .choice-card, a { touch-action: manipulation; }
+    #exam-screen, #exam-screen main {
+      overscroll-behavior-y: contain;
+      -webkit-overflow-scrolling: touch;
+    }
     .choice-card:hover { border-color: #3b82f6; background-color: #eff6ff; }
     .choice-card.selected { border-color: #2563eb; background-color: #dbeafe; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); }
     @media print {
@@ -216,14 +222,14 @@
       </div>
 
       <div id="agreement-error" class="hidden text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5 mb-3 text-left"></div>
-      <button id="btn-start-exam" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-lg text-base">
+      <button type="button" id="btn-start-exam" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-lg text-base">
         ยินยอมและเริ่มทำข้อสอบ
       </button>
     </div>
   </div>
 
   <!-- 3. MAIN EXAM SCREEN -->
-  <div id="exam-screen" class="hidden flex-col h-screen overflow-hidden">
+  <div id="exam-screen" class="hidden flex-col h-screen supports-[height:100dvh]:h-[100dvh] overflow-hidden">
     <header class="bg-white border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between shadow-sm z-30">
       <div class="flex items-center gap-3">
         <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -284,26 +290,27 @@
         </div>
 
         <div class="flex items-center justify-between">
-          <button id="btn-prev" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium rounded-lg text-sm shadow-sm">← ข้อย้อนกลับ</button>
-          <button id="btn-next" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg text-sm shadow">ข้อถัดไป →</button>
+          <button type="button" id="btn-prev" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium rounded-lg text-sm shadow-sm">← ข้อย้อนกลับ</button>
+          <button type="button" id="btn-next" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg text-sm shadow">ข้อถัดไป →</button>
         </div>
       </section>
 
       <!-- Right: Digital Work Canvas -->
-      <section id="scratch-section" class="w-full lg:w-1/2 flex flex-col bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden min-h-[380px] transition-all duration-200">
+      <section id="scratch-section" class="w-full lg:w-1/2 flex flex-col bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden min-h-[300px] lg:min-h-[380px] transition-all duration-200">
         <div class="bg-slate-50 border-b border-slate-200 px-3 py-2 flex items-center justify-between flex-wrap gap-2">
           <div class="flex items-center gap-1.5">
             <span id="canvas-title" class="text-xs font-bold text-slate-700 mr-1">✍ กระดานเขียนวิธีทำ / ทดเลข</span>
-            <button data-pen="#1e293b" class="pen-color-btn w-6 h-6 rounded-full bg-slate-800 border-2 border-white ring-2 ring-blue-500"></button>
-            <button data-pen="#2563eb" class="pen-color-btn w-6 h-6 rounded-full bg-blue-600 border-2 border-white"></button>
-            <button data-pen="#dc2626" class="pen-color-btn w-6 h-6 rounded-full bg-red-600 border-2 border-white"></button>
+            <button type="button" data-pen="#1e293b" class="pen-color-btn w-6 h-6 rounded-full bg-slate-800 border-2 border-white ring-2 ring-blue-500"></button>
+            <button type="button" data-pen="#2563eb" class="pen-color-btn w-6 h-6 rounded-full bg-blue-600 border-2 border-white"></button>
+            <button type="button" data-pen="#dc2626" class="pen-color-btn w-6 h-6 rounded-full bg-red-600 border-2 border-white"></button>
             <div class="h-4 w-px bg-slate-300 mx-1"></div>
-            <button id="btn-eraser" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
+            <button type="button" id="btn-eraser" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
           </div>
           <div class="flex items-center gap-1.5">
+            <button type="button" id="btn-toggle-canvas-scroll" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold lg:hidden">✋ เลื่อนจอ</button>
             <button type="button" id="btn-toggle-canvas-expand" class="px-2 py-1 text-xs rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold lg:hidden">⛶ ขยายกระดาน</button>
-            <button id="btn-undo" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
-            <button id="btn-clear" class="px-2 py-1 text-xs rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100">🗑 ล้าง</button>
+            <button type="button" id="btn-undo" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
+            <button type="button" id="btn-clear" class="px-2 py-1 text-xs rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100">🗑 ล้าง</button>
           </div>
         </div>
         <div class="flex-1 relative bg-white cursor-crosshair">
@@ -413,7 +420,7 @@
     import { createExamEngine, sha256Hex } from './js/exam_engine.mjs';
     import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs';
     import { EXAM_SETS } from './js/exam_sets.mjs';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket } from './js/lockdown_guards.mjs';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard } from './js/lockdown_guards.mjs';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -762,6 +769,7 @@
       clearInterval(guardInterval);
       clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
+      focusGuard.reset();
       applyPrivacyBlur(false);
       if (engine) engine.clearSavedSession();
       localStorage.clear();
@@ -817,12 +825,19 @@
       return typeof window.orientation === 'number' ? window.orientation : null;
     }
 
+    function getViewportScale() {
+      return (window.visualViewport && typeof window.visualViewport.scale === 'number')
+        ? window.visualViewport.scale
+        : 1;
+    }
+
     function resetViewportBaseline() {
-      viewportState.lastWidth = window.innerWidth;
+      const scale = getViewportScale();
+      viewportState.lastWidth = scale > 1.01 ? Math.round(window.innerWidth * scale) : window.innerWidth;
       viewportState.lastOrientation = getOrientationBucket({
         orientationType: getCurrentOrientationType(),
         legacyOrientation: getLegacyOrientation(),
-        innerWidth: window.innerWidth,
+        innerWidth: viewportState.lastWidth,
         innerHeight: window.innerHeight
       });
       viewportState.lastDpr = window.devicePixelRatio || 1;
@@ -838,6 +853,7 @@
         orientationType: getCurrentOrientationType(),
         legacyOrientation: getLegacyOrientation(),
         dpr: window.devicePixelRatio || 1,
+        viewportScale: getViewportScale(),
         isIPad,
         lastWidth: viewportState.lastWidth,
         lastOrientation: viewportState.lastOrientation,
@@ -937,6 +953,7 @@
       palette.innerHTML = '';
       currentExamSet.questions.forEach((_, idx) => {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.id = `palette-btn-${idx}`;
         btn.innerText = idx + 1;
         btn.onclick = () => switchQuestion(idx);
@@ -953,13 +970,16 @@
         if (hasAns) answered++;
         const btn = document.getElementById(`palette-btn-${i}`);
         if (btn) {
-          btn.className = `w-8 h-8 rounded-lg text-xs font-bold flex items-center justify-center border transition-all ${
+          btn.className = `w-8 h-8 flex-shrink-0 rounded-lg text-xs font-bold flex items-center justify-center border transition-all ${
             i === st.currentQIndex
               ? 'bg-blue-600 text-white border-blue-600 shadow'
               : hasAns
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
                 : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
           }`;
+          if (i === st.currentQIndex && typeof btn.scrollIntoView === 'function') {
+            btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+          }
         }
       });
       document.getElementById('answered-count').innerText = answered;
@@ -1076,6 +1096,15 @@
       }
     }
 
+    const focusGuard = createFocusGuard({
+      graceMs: 450,
+      isActive: () => isActivePhase(),
+      isHidden: () => document.hidden,
+      hasFocus: () => (typeof document.hasFocus === 'function' ? document.hasFocus() : true),
+      onPrivacyBlur: (enabled) => applyPrivacyBlur(enabled),
+      onViolation: (reason) => triggerViolation(reason)
+    });
+
     // Security Listeners
     function attachSecurityListeners() {
       if (securityAttached) return;
@@ -1119,44 +1148,35 @@
         }
       });
 
-      // 1. Tab switch or window minimized to taskbar (Universal: mobile & desktop)
+      // 1. Tab switch or window minimized to taskbar (Universal: mobile & desktop — immediate lock)
       document.addEventListener('visibilitychange', () => {
         if (isActivePhase() && document.hidden) {
+          focusGuard.reset();
           applyPrivacyBlur(true);
           triggerViolation('สลับแท็บ หรือย่อเบราว์เซอร์ไปที่แถบงาน (Visibility Hidden)');
         }
       });
 
-      // 2. Page hidden / switched away
+      // 2. Page hidden / switched away (immediate lock)
       window.addEventListener('pagehide', () => {
         if (isActivePhase()) {
+          focusGuard.reset();
           applyPrivacyBlur(true);
           triggerViolation('หน้าต่างถูกปิด หรือสลับแอป (Page Hide)');
         }
       });
 
-      // 3. Strict Application Focus Loss (Alt-Tab, iPad Slide Over ChatGPT/AI, floating overlays)
-      // Do NOT exempt focused INPUT/TEXTAREA, otherwise Slide Over while typing bypasses blur.
-      window.addEventListener('blur', () => {
-        if (!isActivePhase()) return;
-        applyPrivacyBlur(true);
-        triggerViolation('หน้าต่างหลุดโฟกัส / แตะแอปอื่นหรือ Slide Over (Window Blur)');
-      });
+      // 3. Application Focus Loss (Alt-Tab, iPad Slide Over ChatGPT/AI) with 450ms grace debounce
+      // Blurs content immediately at 0ms while avoiding false lockouts on transient mobile tap/scroll chrome focus dips.
+      window.addEventListener('blur', () => focusGuard.handleWindowBlur());
+      window.addEventListener('focus', () => focusGuard.handleWindowFocus());
 
       // 4. Periodic Watchdog (Heartbeat check every 500ms)
       clearInterval(guardInterval);
       guardInterval = setInterval(() => {
         if (!isActivePhase()) return;
-        if (document.hidden) {
-          applyPrivacyBlur(true);
-          triggerViolation('สลับแท็บ หรือย่อเบราว์เซอร์ (Visibility Hidden)');
-          return;
-        }
-        if (typeof document.hasFocus === 'function' && !document.hasFocus()) {
-          applyPrivacyBlur(true);
-          triggerViolation('หน้าต่างหลุดโฟกัส / เปิดแอปซ้อนทับ (Focus Lost)');
-          return;
-        }
+        focusGuard.checkHeartbeat();
+        if (!isActivePhase()) return;
         const vp = runViewportCheck();
         if (vp.violation) {
           applyPrivacyBlur(true);
@@ -1170,6 +1190,7 @@
     }
 
     function triggerViolation(reason) {
+      focusGuard.reset();
       if (engine.handleViolation(reason)) {
         applyPrivacyBlur(true);
         showLockoutModal(engine.getState());
@@ -1197,6 +1218,7 @@
       }
       const res = await engine.unlockWithPin(document.getElementById('master-pin-input').value);
       if (res.ok) {
+        focusGuard.reset();
         resetViewportBaseline();
         document.getElementById('lockout-modal').classList.add('hidden');
         applyPrivacyBlur(false);
@@ -1206,6 +1228,26 @@
       }
     };
 
+    // Toggle Mobile Canvas Scroll Mode (prevents canvas from trapping finger when scrolling on phone/tablet)
+    const scrollModeBtn = document.getElementById('btn-toggle-canvas-scroll');
+    if (scrollModeBtn) {
+      scrollModeBtn.onclick = () => {
+        if (!canvas) return;
+        const isScrollMode = canvas.classList.toggle('scroll-mode');
+        if (isScrollMode) {
+          scrollModeBtn.innerText = '✍ โหมดเขียน';
+          scrollModeBtn.classList.replace('bg-white', 'bg-amber-100');
+          scrollModeBtn.classList.replace('border-slate-300', 'border-amber-400');
+          scrollModeBtn.classList.replace('text-slate-700', 'text-amber-800');
+        } else {
+          scrollModeBtn.innerText = '✋ เลื่อนจอ';
+          scrollModeBtn.classList.replace('bg-amber-100', 'bg-white');
+          scrollModeBtn.classList.replace('border-amber-400', 'border-slate-300');
+          scrollModeBtn.classList.replace('text-amber-800', 'text-slate-700');
+        }
+      };
+    }
+
     // Toggle Mobile Canvas Expand
     const expandBtn = document.getElementById('btn-toggle-canvas-expand');
     if (expandBtn) {
@@ -1214,6 +1256,9 @@
         const isExpanded = sec.classList.toggle('fixed');
         if (isExpanded) {
           sec.classList.add('inset-0', 'z-40', 'h-screen');
+          if (canvas && canvas.classList.contains('scroll-mode') && scrollModeBtn) {
+            scrollModeBtn.click();
+          }
           expandBtn.innerText = '✕ ย่อกระดาน';
           expandBtn.classList.replace('bg-indigo-50', 'bg-rose-50');
           expandBtn.classList.replace('text-indigo-700', 'text-rose-700');
@@ -1441,6 +1486,7 @@
       clearInterval(guardInterval);
       clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
+      focusGuard.reset();
       applyPrivacyBlur(false);
       if (engine) engine.clearSavedSession();
       pendingSubmitPngs = null;
@@ -1519,6 +1565,7 @@
       clearInterval(guardInterval);
       clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
+      focusGuard.reset();
       applyPrivacyBlur(false);
       const retryBtn = document.getElementById('btn-retry-submit');
       if (retryBtn) retryBtn.disabled = true;
