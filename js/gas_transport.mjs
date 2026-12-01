@@ -10,6 +10,23 @@ const DEMO_SUBMISSIONS_KEY = 'lockdown_exam_demo_submissions_v1';
 const DEMO_TOKENS_KEY = 'lockdown_exam_demo_tokens_v1';
 const DEMO_SUBMITTED_EXAMS_KEY = 'lockdown_exam_demo_submitted_exams_v1';
 const GAS_URL_CONFIG_KEY = 'lockdown_exam_gas_url';
+const DEVICE_ID_STORAGE_KEY = 'lockdown_exam_device_id';
+
+export function getOrCreateDeviceId(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+  if (storage) {
+    const existing = String(storage.getItem(DEVICE_ID_STORAGE_KEY) || '').trim();
+    if (existing) return existing;
+  }
+  const generated = 'd_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  if (storage) {
+    try {
+      storage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }
+  return generated;
+}
 
 // เมื่อ Deploy Google Apps Script แล้ว นำ Web App URL มาวางตรงนี้เพื่อให้นักเรียนทุกคนเชื่อมต่ออัตโนมัติ
 export const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbxQHYfDJKWx7xSohZwchdhOT8nnPVKcalmVDDVE-EhDsbJIjeOzqMJOmYXEXKZAOABB1Q/exec';
@@ -37,19 +54,35 @@ export function createGasTransport({
   examSets = {},
   storage = typeof localStorage !== 'undefined' ? localStorage : null,
   defaultExamPin = '1234',
-  fetcher = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null
+  fetcher = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null,
+  timeoutMs = 25000
 } = {}) {
 
   async function postToGas(bodyObj) {
-    const res = await fetcher(gasUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(bodyObj)
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} from GAS`);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+    try {
+      const fetchOpts = {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(bodyObj)
+      };
+      if (controller) fetchOpts.signal = controller.signal;
+      const res = await fetcher(gasUrl, fetchOpts);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} from GAS`);
+      }
+      return await res.json();
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('การเชื่อมต่อเซิร์ฟเวอร์หมดเวลา (กรุณากดลองใหม่อีกครั้ง)');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return await res.json();
   }
 
   function loadDemoSubmissions() {
@@ -96,10 +129,23 @@ export function createGasTransport({
 
   function parseDemoToken(rawTok) {
     const tok = String(rawTok || '').trim();
-    if (!tok || tok === 'SUBMITTED') return { isOnline: false, examId: '', raw: '' };
+    if (!tok || tok === 'SUBMITTED' || tok === 'LOGGED_OUT') {
+      return { isOnline: false, examId: '', deviceId: '', raw: '' };
+    }
+    const tokSep = tok.indexOf('|dev_');
+    if (tokSep !== -1) {
+      const rest = tok.slice(tokSep + 5);
+      const nextSep = rest.indexOf('|');
+      return {
+        isOnline: true,
+        examId: tok.slice(0, tokSep),
+        deviceId: nextSep !== -1 ? rest.slice(0, nextSep) : rest,
+        raw: tok
+      };
+    }
     const sep = tok.indexOf('|');
-    if (sep !== -1) return { isOnline: true, examId: tok.slice(0, sep), raw: tok };
-    return { isOnline: true, examId: '', raw: tok };
+    if (sep !== -1) return { isOnline: true, examId: tok.slice(0, sep), deviceId: '', raw: tok };
+    return { isOnline: true, examId: '', deviceId: '', raw: tok };
   }
 
   function parseAllowedRoomsList(roomsInput) {
@@ -152,7 +198,8 @@ export function createGasTransport({
       };
     },
 
-    async login({ examId, studentId, password, examPin, studentName, classroom }) {
+    async login({ examId, studentId, password, examPin, studentName, classroom, deviceId = '' }) {
+      const cleanDeviceId = String(deviceId || '').trim() || getOrCreateDeviceId(storage);
       if (gasUrl && fetcher) {
         return await postToGas({
           action: 'login',
@@ -161,7 +208,8 @@ export function createGasTransport({
           password,
           examPin,
           studentName,
-          classroom
+          classroom,
+          deviceId: cleanDeviceId
         });
       }
 
@@ -190,7 +238,9 @@ export function createGasTransport({
 
       const tokens = loadDemoTokens();
       const activeInfo = parseDemoToken(tokens[studentId]);
-      if (activeInfo.isOnline) {
+      const sameExam = !activeInfo.examId || activeInfo.examId === examId;
+      const sameDevice = Boolean(cleanDeviceId && activeInfo.deviceId && activeInfo.deviceId === cleanDeviceId && sameExam);
+      if (activeInfo.isOnline && !sameDevice) {
         return {
           ok: false,
           code: 'SESSION_ACTIVE_ON_ANOTHER_DEVICE',
@@ -198,7 +248,7 @@ export function createGasTransport({
         };
       }
 
-      const token = `${examId}|demo_${studentId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const token = `${examId}|dev_${cleanDeviceId}|demo_${studentId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       tokens[studentId] = token;
       saveDemoTokens(tokens);
 
@@ -323,6 +373,16 @@ export function createGasTransport({
       }
 
       const list = loadDemoSubmissions();
+      const existingSub = list.find((s) => s.student && s.student.id === payload.student.id && s.examId === payload.examId);
+      if (existingSub) {
+        return {
+          ok: true,
+          demoMode: true,
+          duplicatePrevented: true,
+          submissionId: existingSub.submissionId,
+          message: 'ระบบได้รับข้อสอบชุดนี้เรียบร้อยแล้ว (ป้องกันการส่งซ้ำ)'
+        };
+      }
       const record = {
         submissionId: `sub_${Date.now()}`,
         submittedAt: new Date().toISOString(),

@@ -437,10 +437,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261201-5';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261201-5';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-5';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261201-5';
+    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261201-6';
+    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261201-6';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-6';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261201-6';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -534,7 +534,7 @@
       return '';
     }
 
-    async function initEngine(examId) {
+    async function initEngine(examId, { restoreAgreement = false } = {}) {
       if (!examId) return false;
       currentExamSet = catalogMap[examId] || EXAM_SETS[examId] || {
         id: examId,
@@ -555,6 +555,17 @@
         const st = engine.getState();
         if (st.examSet && Array.isArray(st.examSet.questions) && st.examSet.questions.length > 0) {
           currentExamSet = st.examSet;
+        }
+        if (st.phase === 'AGREEMENT' && restoreAgreement) {
+          if (currentExamSet && Array.isArray(currentExamSet.questions) && currentExamSet.questions.length > 0) {
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('agreement-screen').classList.remove('hidden');
+            document.getElementById('agreement-exam-title').innerText = currentExamSet.title || examId;
+            document.getElementById('agreement-student-name').innerText = (st.student && st.student.name) || 'นักเรียน';
+            document.getElementById('agreement-student-meta').innerText = `รหัสประจำตัว: ${st.student.id} | ห้อง: ${st.student.classroom}`;
+            startSessionHeartbeat(true);
+            return true;
+          }
         }
         if (st.phase === 'ACTIVE' || st.phase === 'LOCKED') {
           if (!currentExamSet || !Array.isArray(currentExamSet.questions) || currentExamSet.questions.length === 0) {
@@ -2004,7 +2015,7 @@
       activateInAppBlocker();
     } else {
       const savedActiveExamId = findSavedActiveExamId();
-      const restoredOnBoot = savedActiveExamId ? await initEngine(savedActiveExamId) : false;
+      const restoredOnBoot = savedActiveExamId ? await initEngine(savedActiveExamId, { restoreAgreement: true }) : false;
       if (!restoredOnBoot) {
         showLoginStep1(false);
         if (kickedMsg) {

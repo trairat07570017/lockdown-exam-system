@@ -245,16 +245,26 @@ function formatSubmittedExamIds(list) {
 function parseActiveSessionToken(rawToken) {
   const tok = String(rawToken || "").trim();
   if (!tok || tok === "SUBMITTED" || tok === "LOGGED_OUT") {
-    return { isOnline: false, examId: "", raw: "" };
+    return { isOnline: false, examId: "", deviceId: "", raw: "" };
   }
-  const sepIdx = tok.indexOf("|tok_");
-  if (sepIdx !== -1) {
-    return { isOnline: true, examId: tok.slice(0, sepIdx), raw: tok };
+  const tokIdx = tok.indexOf("|tok_");
+  if (tokIdx !== -1) {
+    const prefix = tok.slice(0, tokIdx);
+    const devIdx = prefix.indexOf("|dev_");
+    if (devIdx !== -1) {
+      return {
+        isOnline: true,
+        examId: prefix.slice(0, devIdx),
+        deviceId: prefix.slice(devIdx + 5),
+        raw: tok
+      };
+    }
+    return { isOnline: true, examId: prefix, deviceId: "", raw: tok };
   }
   if (tok.indexOf("tok_") === 0) {
-    return { isOnline: true, examId: "", raw: tok };
+    return { isOnline: true, examId: "", deviceId: "", raw: tok };
   }
-  return { isOnline: false, examId: "", raw: "" };
+  return { isOnline: false, examId: "", deviceId: "", raw: "" };
 }
 
 function handleVerifyTeacherPin(data) {
@@ -604,13 +614,46 @@ function findExamJsonFile(cfgSheet, examId, rowIndexOpt, fileIdOpt) {
   return found;
 }
 
+function invalidateExamCache(examId) {
+  try {
+    CacheService.getScriptCache().remove("exam_json_" + String(examId || "").trim());
+  } catch (e) {
+    // Ignore cache clear failure
+  }
+}
+
 function loadExamObject(cfgSheet, examId, rowIndexOpt, fileIdOpt) {
-  const file = findExamJsonFile(cfgSheet, examId, rowIndexOpt, fileIdOpt);
+  const cleanId = String(examId || "").trim();
+  const cacheKey = "exam_json_" + cleanId;
+  let cache = null;
+  try {
+    cache = CacheService.getScriptCache();
+    const cachedStr = cache.get(cacheKey);
+    if (cachedStr) {
+      const cachedParsed = JSON.parse(cachedStr);
+      if (cachedParsed && Array.isArray(cachedParsed.questions)) {
+        if (!cachedParsed.id) cachedParsed.id = cleanId;
+        return { file: null, examObj: cachedParsed };
+      }
+    }
+  } catch (e) {
+    // Ignore cache read error
+  }
+
+  const file = findExamJsonFile(cfgSheet, cleanId, rowIndexOpt, fileIdOpt);
   if (!file) return null;
   try {
-    const parsed = JSON.parse(file.getBlob().getDataAsString("UTF-8"));
+    const rawStr = file.getBlob().getDataAsString("UTF-8");
+    const parsed = JSON.parse(rawStr);
     if (!parsed || !Array.isArray(parsed.questions)) return null;
-    if (!parsed.id) parsed.id = examId;
+    if (!parsed.id) parsed.id = cleanId;
+    if (cache && rawStr.length < 95000) {
+      try {
+        cache.put(cacheKey, rawStr, 300);
+      } catch (e) {
+        // Cache entry too large or transient error; skip caching
+      }
+    }
     return { file: file, examObj: parsed };
   } catch (e) {
     return null;
@@ -948,6 +991,8 @@ function handleSaveExamSet(data) {
   } else {
     cfgSheet.appendRow(rowValues);
   }
+  SpreadsheetApp.flush();
+  invalidateExamCache(examId);
 
   return jsonResponse({
     ok: true,
@@ -955,6 +1000,41 @@ function handleSaveExamSet(data) {
     driveFileId: savedFileId,
     message: `บันทึกชุดข้อสอบ ${examId} และอัปโหลดไฟล์ JSON ลง Google Drive เรียบร้อยแล้ว`
   });
+}
+
+function sanitizeDeviceId(rawDeviceId) {
+  return String(rawDeviceId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
+}
+
+function getOrCreateMainResultFolder() {
+  const cache = CacheService.getScriptCache();
+  try {
+    const cachedId = cache.get("result_root_folder_id");
+    if (cachedId) {
+      return DriveApp.getFolderById(cachedId);
+    }
+  } catch (e) {
+    // Ignore stale folder ID
+  }
+  const rootFolders = DriveApp.getFoldersByName(FOLDER_NAME);
+  const mainFolder = rootFolders.hasNext() ? rootFolders.next() : DriveApp.createFolder(FOLDER_NAME);
+  try {
+    cache.put("result_root_folder_id", mainFolder.getId(), 600);
+  } catch (e) {
+    // Ignore cache write error
+  }
+  return mainFolder;
+}
+
+function findExistingSubmissionId(resSheet, studentId, examId) {
+  if (!resSheet || !studentId || !examId) return "";
+  const rows = resSheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][3] || "").trim() === studentId && String(rows[i][2] || "").trim() === examId) {
+      return String(rows[i][0] || "");
+    }
+  }
+  return "";
 }
 
 function handleLogin(data) {
@@ -966,6 +1046,7 @@ function handleLogin(data) {
   const studentId = String(data.studentId || "").trim();
   const password = String(data.password || "").trim();
   const examPin = String(data.examPin || "").trim();
+  const cleanDeviceId = sanitizeDeviceId(data.deviceId);
 
   if (!examId) {
     return jsonResponse({ ok: false, error: "กรุณาเลือกชุดข้อสอบ" });
@@ -975,7 +1056,7 @@ function handleLogin(data) {
   let foundFileId = "";
   let allowedRooms = ["ALL"];
 
-  // ตรวจสอบ Exam PIN และสิทธิ์ห้องเรียนที่กำหนด
+  // ตรวจสอบ Exam PIN และสิทธิ์ห้องเรียนที่กำหนด (Read-only outside lock)
   if (cfgSheet) {
     const cfgRows = cfgSheet.getDataRange().getValues();
     let foundExam = null;
@@ -1008,7 +1089,7 @@ function handleLogin(data) {
     });
   }
 
-  // โหลดข้อสอบจาก Google Drive (ก่อนสร้าง Session Token เพื่อให้แน่ใจว่ามีข้อสอบพร้อมสอบ)
+  // โหลดข้อสอบจาก Cache / Google Drive ก่อนเข้า Lock เพื่อไม่ให้ขวางคิวเครื่องอื่น
   const loadedExam = loadExamObject(cfgSheet, examId, foundRowIdx, foundFileId);
   if (!loadedExam || !loadedExam.examObj) {
     return jsonResponse({
@@ -1017,65 +1098,80 @@ function handleLogin(data) {
     });
   }
 
-  const newToken = examId + "|tok_" + studentId + "_" + new Date().getTime();
+  const devSegment = cleanDeviceId ? ("|dev_" + cleanDeviceId) : "";
+  const newToken = examId + devSegment + "|tok_" + studentId + "_" + new Date().getTime();
   let studentInfo = {
     id: studentId,
     name: data.studentName || ("นักเรียน " + studentId),
     classroom: data.classroom || "-"
   };
 
-  // ตรวจสอบรายชื่อ, ประวัติส่งรายชุด (คอลัมน์ F), และบันทึก Session Token ใหม่ (Single Active Session)
+  // ใช้ ScriptLock เฉพาะช่วงตรวจสอบ+เขียน Session Token เพื่อป้องกันเข้าพร้อมกันแล้วค้าง/ชนกัน
   if (rosterSheet) {
-    const rRows = rosterSheet.getDataRange().getValues();
-    let rowIdx = -1;
-    for (let i = 1; i < rRows.length; i++) {
-      if (String(rRows[i][0]).trim() === studentId) {
-        rowIdx = i + 1;
-        const expectedPass = String(rRows[i][3] || "").trim();
-        if (expectedPass && expectedPass !== password) {
-          return jsonResponse({ ok: false, error: "รหัสผ่านนักเรียนไม่ถูกต้อง" });
-        }
-        studentInfo.name = String(rRows[i][1] || "").trim() || studentInfo.name;
-        studentInfo.classroom = String(rRows[i][2] || "").trim() || studentInfo.classroom;
-
-        // 0. ตรวจสอบสิทธิ์เข้าสอบของห้องเรียน
-        const studentRoom = extractRoomName(studentInfo.classroom);
-        if (!isRoomAllowed(allowedRooms, studentRoom)) {
-          return jsonResponse({
-            ok: false,
-            error: `ชุดข้อสอบ ${examId} ไม่ได้เปิดให้ห้อง ${studentRoom || '-'} เข้าสอบ`
-          });
-        }
-
-        // 1. ตรวจสอบการส่งข้อสอบซ้ำเฉพาะชุดข้อสอบ (examId) ที่กำลังจะเข้าสอบ
-        const submittedExams = parseSubmittedExamIds(rRows[i][5]);
-        if (submittedExams.indexOf(examId) !== -1) {
-          return jsonResponse({
-            ok: false,
-            error: `นักเรียนรหัสนี้ได้ส่งข้อสอบชุด ${examId} เรียบร้อยแล้ว ไม่อนุญาตให้เข้าสอบซ้ำ`
-          });
-        }
-
-        // 2. ตรวจสอบ Single Active Session (1 นักเรียน = 1 เครื่องที่กำลังสอบอยู่รวมทุกชุด)
-        const activeInfo = parseActiveSessionToken(rRows[i][4]);
-        if (activeInfo.isOnline && (!data.sessionToken || activeInfo.raw !== data.sessionToken)) {
-          return jsonResponse({
-            ok: false,
-            code: "SESSION_ACTIVE_ON_ANOTHER_DEVICE",
-            error: "รหัสประจำตัวนี้กำลังเข้าสอบอยู่ในอุปกรณ์อื่นแล้ว ไม่อนุญาตให้ล็อกอินซ้อน (หากต้องการเปลี่ยนเครื่อง กรุณาแจ้งครูผู้คุมสอบ)"
-          });
-        }
-        break;
-      }
+    const lock = LockService.getScriptLock();
+    try {
+      lock.waitLock(15000);
+    } catch (lockErr) {
+      return jsonResponse({ ok: false, error: "ระบบกำลังหนาแน่น กรุณากดเข้าสู่ห้องสอบอีกครั้ง" });
     }
+    try {
+      const rRows = rosterSheet.getDataRange().getValues();
+      let rowIdx = -1;
+      for (let i = 1; i < rRows.length; i++) {
+        if (String(rRows[i][0]).trim() === studentId) {
+          rowIdx = i + 1;
+          const expectedPass = String(rRows[i][3] || "").trim();
+          if (expectedPass && expectedPass !== password) {
+            return jsonResponse({ ok: false, error: "รหัสผ่านนักเรียนไม่ถูกต้อง" });
+          }
+          studentInfo.name = String(rRows[i][1] || "").trim() || studentInfo.name;
+          studentInfo.classroom = String(rRows[i][2] || "").trim() || studentInfo.classroom;
 
-    if (rowIdx > 0) {
-      rosterSheet.getRange(rowIdx, 5).setValue(newToken);
-    } else {
-      return jsonResponse({
-        ok: false,
-        error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน กรุณาตรวจสอบรหัสประจำตัวให้ถูกต้อง"
-      });
+          // 0. ตรวจสอบสิทธิ์เข้าสอบของห้องเรียน
+          const studentRoom = extractRoomName(studentInfo.classroom);
+          if (!isRoomAllowed(allowedRooms, studentRoom)) {
+            return jsonResponse({
+              ok: false,
+              error: `ชุดข้อสอบ ${examId} ไม่ได้เปิดให้ห้อง ${studentRoom || '-'} เข้าสอบ`
+            });
+          }
+
+          // 1. ตรวจสอบการส่งข้อสอบซ้ำเฉพาะชุดข้อสอบ (examId) ที่กำลังจะเข้าสอบ
+          const submittedExams = parseSubmittedExamIds(rRows[i][5]);
+          if (submittedExams.indexOf(examId) !== -1) {
+            return jsonResponse({
+              ok: false,
+              error: `นักเรียนรหัสนี้ได้ส่งข้อสอบชุด ${examId} เรียบร้อยแล้ว ไม่อนุญาตให้เข้าสอบซ้ำ`
+            });
+          }
+
+          // 2. ตรวจสอบ Single Active Session พร้อมอนุญาตให้เครื่องเดิม (deviceId ตรงกัน + ชุดข้อสอบเดียวกัน) กู้คืนเซสชันตัวเองได้
+          const activeInfo = parseActiveSessionToken(rRows[i][4]);
+          const sameSession = Boolean(data.sessionToken && activeInfo.raw === data.sessionToken);
+          const sameExam = Boolean(!activeInfo.examId || activeInfo.examId === examId);
+          const sameDevice = Boolean(cleanDeviceId && activeInfo.deviceId && activeInfo.deviceId === cleanDeviceId && sameExam);
+          if (activeInfo.isOnline && !sameSession && !sameDevice) {
+            return jsonResponse({
+              ok: false,
+              code: "SESSION_ACTIVE_ON_ANOTHER_DEVICE",
+              error: "รหัสประจำตัวนี้กำลังเข้าสอบอยู่ในอุปกรณ์อื่นแล้ว ไม่อนุญาตให้ล็อกอินซ้อน (หากต้องการเปลี่ยนเครื่อง กรุณาแจ้งครูผู้คุมสอบ)"
+            });
+          }
+          break;
+        }
+      }
+
+      if (rowIdx > 0) {
+        rosterSheet.getRange(rowIdx, 5).setValue(newToken);
+        SpreadsheetApp.flush();
+      } else {
+        return jsonResponse({
+          ok: false,
+          error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน กรุณาตรวจสอบรหัสประจำตัวให้ถูกต้อง"
+        });
+      }
+    } finally {
+      lock.releaseLock();
     }
   }
 
@@ -1104,32 +1200,52 @@ function handleSubmitExam(data) {
 
   const student = data.student || {};
   const studentId = String(student.id || "").trim();
+  const submitExamId = String(data.examId || "quiz_m4_1").trim() || "quiz_m4_1";
 
-  // ตรวจสอบ Single Active Session
-  if (rosterSheet && data.sessionToken) {
-    const rRows = rosterSheet.getDataRange().getValues();
-    for (let i = 1; i < rRows.length; i++) {
-      if (String(rRows[i][0]).trim() === studentId) {
-        const activeToken = String(rRows[i][4] || "").trim();
-        if (activeToken && activeToken !== data.sessionToken) {
-          return jsonResponse({
-            ok: false,
-            code: "SESSION_INVALIDATED",
-            error: "บัญชีนี้ถูกเข้าสู่ระบบจากอุปกรณ์อื่นแล้ว (Single Active Session)"
-          });
+  // เฟส 1 (Short Lock): ตรวจ Single Active Session และตรวจการส่งซ้ำก่อนอัปโหลดไฟล์ Drive
+  const preLock = LockService.getScriptLock();
+  try {
+    preLock.waitLock(15000);
+  } catch (e) {
+    return jsonResponse({ ok: false, error: "ระบบกำลังบันทึกการส่งข้อสอบจำนวนมาก กรุณากดลองส่งอีกครั้ง" });
+  }
+  try {
+    if (rosterSheet && studentId) {
+      ensureRosterSubmittedColumn(rosterSheet);
+      const rRows = rosterSheet.getDataRange().getValues();
+      for (let i = 1; i < rRows.length; i++) {
+        if (String(rRows[i][0]).trim() === studentId) {
+          const submittedList = parseSubmittedExamIds(rRows[i][5]);
+          if (submittedList.indexOf(submitExamId) !== -1) {
+            const existingSubId = findExistingSubmissionId(resSheet, studentId, submitExamId);
+            return jsonResponse({
+              ok: true,
+              duplicatePrevented: true,
+              submissionId: existingSubId || ("sub_dup_" + studentId),
+              message: "ระบบได้รับข้อสอบชุดนี้เรียบร้อยแล้ว (ป้องกันการส่งซ้ำ)"
+            });
+          }
+          const activeToken = String(rRows[i][4] || "").trim();
+          if (data.sessionToken && activeToken && activeToken !== data.sessionToken) {
+            return jsonResponse({
+              ok: false,
+              code: "SESSION_INVALIDATED",
+              error: "บัญชีนี้ถูกเข้าสู่ระบบจากอุปกรณ์อื่นแล้ว (Single Active Session)"
+            });
+          }
+          break;
         }
-        break;
       }
     }
+  } finally {
+    preLock.releaseLock();
   }
 
-  // จัดการโฟลเดอร์ Google Drive
-  const rootFolders = DriveApp.getFoldersByName(FOLDER_NAME);
-  const mainFolder = rootFolders.hasNext() ? rootFolders.next() : DriveApp.createFolder(FOLDER_NAME);
-  const studentFolderName = `${data.examId}_${studentId}_${student.name}_${new Date().getTime()}`;
+  // จัดการโฟลเดอร์ Google Drive และตรวจปรนัยแบบขนาน (ไม่ถือ Lock เพื่อไม่ให้ค้างเมื่อส่งพร้อมกันทั้งห้อง)
+  const mainFolder = getOrCreateMainResultFolder();
+  const studentFolderName = `${submitExamId}_${studentId}_${student.name}_${new Date().getTime()}`;
   const studentFolder = mainFolder.createFolder(studentFolderName);
 
-  // บันทึกรูปลายมือแต่ละข้อเป็น PNG และเก็บ File ID
   const canvasImages = data.canvasImages || {};
   const imageFileIds = {};
   for (let qIdx in canvasImages) {
@@ -1147,8 +1263,6 @@ function handleSubmitExam(data) {
   const incidents = data.incidentLogs || [];
   const incidentStr = incidents.map(inc => `[${inc.time}] ข้อ ${inc.question}: ${inc.reason}`).join("\n");
 
-  // ตรวจคะแนนปรนัยฝั่งเซิร์ฟเวอร์เท่านั้น (ไม่เชื่อค่าที่ส่งมาจากเครื่องนักเรียน)
-  const submitExamId = String(data.examId || "").trim();
   let submitFileId = "";
   let submitRowIdx = -1;
   if (cfgSheet && submitExamId) {
@@ -1164,39 +1278,70 @@ function handleSubmitExam(data) {
   const loadedForGrading = submitExamId ? loadExamObject(cfgSheet, submitExamId, submitRowIdx, submitFileId) : null;
   const mcqScore = loadedForGrading ? gradeMcqOnServer(loadedForGrading.examObj, data.answers) : 0;
 
-  resSheet.appendRow([
-    submissionId,
-    new Date(),
-    data.examId || "quiz_m4_1",
-    studentId,
-    student.name || "",
-    student.classroom || "",
-    mcqScore,
-    0,
-    mcqScore,
-    "PENDING_RUBRIC",
-    incidents.length,
-    incidentStr || "ปกติ",
-    studentFolder.getUrl(),
-    JSON.stringify(data.answers || {}),
-    JSON.stringify(imageFileIds),
-    "{}",
-    ""
-  ]);
-
-  // ล้าง Active Token ในคอลัมน์ E และบันทึกรหัสชุดข้อสอบที่ส่งแล้วลงในคอลัมน์ F
-  if (rosterSheet && studentId) {
-    ensureRosterSubmittedColumn(rosterSheet);
-    const submittedExamId = String(data.examId || "quiz_m4_1").trim() || "quiz_m4_1";
-    const rRows = rosterSheet.getDataRange().getValues();
-    for (let i = 1; i < rRows.length; i++) {
-      if (String(rRows[i][0]).trim() === studentId) {
-        const submittedList = parseSubmittedExamIds(rRows[i][5]);
-        submittedList.push(submittedExamId);
-        rosterSheet.getRange(i + 1, 5, 1, 2).setValues([["", formatSubmittedExamIds(submittedList)]]);
-        break;
+  // เฟส 2 (Short Lock): ยืนยันไม่มีการส่งซ้ำระหว่างอัปโหลด Drive แล้วค่อยเขียนลงชีตพร้อมกัน
+  const commitLock = LockService.getScriptLock();
+  try {
+    commitLock.waitLock(20000);
+  } catch (e) {
+    try { studentFolder.setTrashed(true); } catch (trashErr) {}
+    return jsonResponse({ ok: false, error: "ระบบกำลังบันทึกการส่งข้อสอบหนาแน่น กรุณากดลองส่งอีกครั้ง" });
+  }
+  try {
+    if (rosterSheet && studentId) {
+      ensureRosterSubmittedColumn(rosterSheet);
+      const rRows2 = rosterSheet.getDataRange().getValues();
+      for (let i = 1; i < rRows2.length; i++) {
+        if (String(rRows2[i][0]).trim() === studentId) {
+          const submittedList2 = parseSubmittedExamIds(rRows2[i][5]);
+          if (submittedList2.indexOf(submitExamId) !== -1) {
+            try { studentFolder.setTrashed(true); } catch (trashErr) {}
+            const existingSubId = findExistingSubmissionId(resSheet, studentId, submitExamId);
+            return jsonResponse({
+              ok: true,
+              duplicatePrevented: true,
+              submissionId: existingSubId || ("sub_dup_" + studentId),
+              message: "ระบบได้รับข้อสอบชุดนี้เรียบร้อยแล้ว (ป้องกันการส่งซ้ำ)"
+            });
+          }
+          break;
+        }
       }
     }
+
+    resSheet.appendRow([
+      submissionId,
+      new Date(),
+      submitExamId,
+      studentId,
+      student.name || "",
+      student.classroom || "",
+      mcqScore,
+      0,
+      mcqScore,
+      "PENDING_RUBRIC",
+      incidents.length,
+      incidentStr || "ปกติ",
+      studentFolder.getUrl(),
+      JSON.stringify(data.answers || {}),
+      JSON.stringify(imageFileIds),
+      "{}",
+      ""
+    ]);
+
+    if (rosterSheet && studentId) {
+      const rRows3 = rosterSheet.getDataRange().getValues();
+      for (let i = 1; i < rRows3.length; i++) {
+        if (String(rRows3[i][0]).trim() === studentId) {
+          const submittedList = parseSubmittedExamIds(rRows3[i][5]);
+          submittedList.push(submitExamId);
+          rosterSheet.getRange(i + 1, 5, 1, 2).setValues([["", formatSubmittedExamIds(submittedList)]]);
+          break;
+        }
+      }
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    commitLock.releaseLock();
   }
 
   return jsonResponse({

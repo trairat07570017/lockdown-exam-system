@@ -384,3 +384,81 @@ test('room-scoped exams & 2-step lookupStudentExams: filters exams by student ro
   assert.equal(checkAfterReset.ok, false);
   assert.equal(checkAfterReset.code, 'FORCE_LOGOUT');
 });
+
+test('allows same-device login reclaim after dropped response, blocks second device, and deduplicates submitExam', async () => {
+  const storage = createFakeStorage();
+  const transport = createGasTransport({ examSets: EXAM_SETS, storage });
+
+  // 1. Device A logs in (e.g. sheet saved token, response dropped on Device A)
+  const firstLogin = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234',
+    deviceId: 'ipad_device_A'
+  });
+  assert.equal(firstLogin.ok, true);
+
+  // 2. Device A retries login for the SAME exam without sessionToken -> reclaimed cleanly!
+  const reclaimLogin = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234',
+    deviceId: 'ipad_device_A'
+  });
+  assert.equal(reclaimLogin.ok, true);
+
+  // 3. Different device B tries to log into the same student -> BLOCKED!
+  const otherDeviceLogin = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234',
+    deviceId: 'phone_device_B'
+  });
+  assert.equal(otherDeviceLogin.ok, false);
+  assert.equal(otherDeviceLogin.code, 'SESSION_ACTIVE_ON_ANOTHER_DEVICE');
+
+  // 4. Simultaneous/duplicate submitExam calls create only 1 submission row
+  const sub1 = await transport.submitExam({
+    examId: 'quiz_m4_1',
+    sessionToken: reclaimLogin.sessionToken,
+    student: reclaimLogin.student,
+    answers: { 0: { textValue: 'ans' } }
+  });
+  assert.equal(sub1.ok, true);
+  assert.equal(sub1.duplicatePrevented, undefined);
+
+  const subDup = await transport.submitExam({
+    examId: 'quiz_m4_1',
+    sessionToken: reclaimLogin.sessionToken,
+    student: reclaimLogin.student,
+    answers: { 0: { textValue: 'ans' } }
+  });
+  assert.equal(subDup.ok, true);
+  assert.equal(subDup.duplicatePrevented, true);
+  assert.equal(subDup.submissionId, sub1.submissionId);
+
+  const allSubs = await transport.getSubmissions('quiz_m4_1');
+  assert.equal(allSubs.submissions.length, 1);
+});
+
+test('postToGas aborts hung requests after timeoutMs with clear Thai error', async () => {
+  const hungFetcher = (_url, opts) => new Promise((_resolve, reject) => {
+    opts.signal.addEventListener('abort', () => {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      reject(err);
+    });
+  });
+
+  const transport = createGasTransport({
+    gasUrl: 'https://script.google.com/macros/s/fake/exec',
+    examSets: {},
+    fetcher: hungFetcher,
+    timeoutMs: 25
+  });
+
+  await assert.rejects(
+    () => transport.lookupStudentExams('40125'),
+    /หมดเวลา/
+  );
+});
