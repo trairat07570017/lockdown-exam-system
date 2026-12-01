@@ -355,10 +355,10 @@
   </div>
 
   <script type="module">
-    import { sha256Hex } from './js/exam_engine.mjs?v=20261201-5';
-    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261201-5';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-5';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261201-5';
+    import { sha256Hex } from './js/exam_engine.mjs?v=20261201-6';
+    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261201-6';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-6';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261201-6';
 
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
@@ -1393,20 +1393,115 @@
         const ans = (sub.answers || {})[idx] || {};
         const studentImgUrl = (sub.annotatedImages && sub.annotatedImages[idx]) || (sub.canvasImages || {})[idx];
 
-        // Skip MCQ cards unless drawn, or show compact MCQ status card
+        // MCQ card with click-to-expand Read-Only Scratchpad Inspector (lazy-loads image on click)
         if (q.type === 'mcq') {
           const isCorrect = ans.choiceId === q.correctChoice;
+          const hasScratchFile = Boolean(sub.imageFileIds && sub.imageFileIds[idx]);
+          const hasCachedScratch = Boolean(sub.canvasImages && sub.canvasImages[idx]);
+          const hasScratch = hasScratchFile || hasCachedScratch;
+
           const card = document.createElement('div');
-          card.className = 'bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between text-xs';
-          card.innerHTML = `
-            <div class="flex-1 pr-4">
-              <span class="font-bold text-slate-700 mr-2">ข้อ ${idx + 1} (ปรนัย):</span>
+          card.className = 'bg-white rounded-xl border border-slate-200 overflow-hidden text-xs';
+
+          const headerBtn = document.createElement('button');
+          headerBtn.type = 'button';
+          headerBtn.className = 'w-full text-left p-3.5 sm:p-4 flex items-center justify-between gap-2 hover:bg-slate-50 transition-colors';
+          headerBtn.innerHTML = `
+            <div class="flex-1 min-w-0 pr-2 flex flex-wrap items-center gap-2">
+              <span class="font-bold text-slate-700">ข้อ ${idx + 1} (ปรนัย):</span>
               <span class="text-slate-600">ตอบ: <b>${ans.choiceId || '-'}</b> | เฉลย: <b>${q.correctChoice}</b></span>
+              ${hasScratch
+                ? `<span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[11px]">🧮 ดูกระดาษทด</span>`
+                : `<span class="text-[11px] text-slate-400">(ไม่มีกระดาษทด)</span>`
+              }
             </div>
-            <span class="px-2.5 py-1 rounded-full font-bold ${isCorrect ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
-              ${isCorrect ? `✓ ได้ ${q.points} คะแนน` : '✗ 0 คะแนน'}
-            </span>
+            <div class="flex items-center gap-2 flex-shrink-0">
+              <span class="px-2.5 py-1 rounded-full font-bold ${isCorrect ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
+                ${isCorrect ? `✓ ได้ ${q.points} คะแนน` : '✗ 0 คะแนน'}
+              </span>
+              <span id="mcq-chevron-${idx}" class="text-slate-400 text-[11px] font-bold">▼</span>
+            </div>
           `;
+
+          const drawer = document.createElement('div');
+          drawer.id = `mcq-drawer-${idx}`;
+          drawer.className = 'hidden border-t border-slate-100 bg-slate-50/70 p-4 space-y-3';
+          const choicesHtml = (q.choices || []).map((c) => {
+            const isPicked = ans.choiceId === c.id;
+            const isKey = q.correctChoice === c.id;
+            return `<div class="px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-2 ${
+              isKey ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
+                : isPicked ? 'bg-rose-50 border-rose-300 text-rose-800 font-semibold' : 'bg-white border-slate-200 text-slate-600'
+            }"><span class="font-bold">${c.id}.</span><span>${c.label}</span>${isPicked ? '<span class="ml-auto text-[10px]">(นร.เลือก)</span>' : ''}${isKey ? '<span class="ml-1 text-[10px] text-emerald-700">✓ เฉลย</span>' : ''}</div>`;
+          }).join('');
+
+          drawer.innerHTML = `
+            <div class="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
+              <div class="text-xs font-bold text-slate-700">โจทย์ข้อที่ ${idx + 1}:</div>
+              <div class="text-xs sm:text-sm text-slate-800 leading-relaxed question-prompt-math">${q.promptHtml || ''}</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">${choicesHtml}</div>
+            </div>
+            <div>
+              <div class="text-xs font-bold text-indigo-700 mb-1.5">🧮 กระดาษทดเลขของนักเรียน (อ่านอย่างเดียว):</div>
+              <div id="mcq-scratch-slot-${idx}" class="bg-white border border-slate-200 rounded-xl p-2 min-h-[120px] flex items-center justify-center text-xs text-slate-400">
+                ${hasCachedScratch
+                  ? `<img src="${sub.canvasImages[idx]}" alt="กระดาษทดข้อ ${idx + 1}" class="mx-auto max-h-80 w-full object-contain">`
+                  : hasScratchFile
+                    ? '<span class="text-indigo-500 font-medium animate-pulse">⏳ กำลังโหลดภาพกระดาษทด...</span>'
+                    : 'นักเรียนไม่ได้ทดเลขลงกระดาษทดในข้อนี้'
+                }
+              </div>
+            </div>
+          `;
+
+          let mathRendered = false;
+          let scratchLoaded = hasCachedScratch || !hasScratchFile;
+          headerBtn.onclick = async () => {
+            const isHidden = drawer.classList.toggle('hidden');
+            const chev = document.getElementById(`mcq-chevron-${idx}`);
+            if (chev) chev.innerText = isHidden ? '▼' : '▲';
+            if (isHidden) return;
+
+            if (!mathRendered && window.renderMathInElement) {
+              mathRendered = true;
+              renderMathInElement(drawer, {
+                delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
+                throwOnError: false
+              });
+            }
+
+            if (!scratchLoaded && typeof transport.getSubmissionImages === 'function') {
+              scratchLoaded = true;
+              const slot = document.getElementById(`mcq-scratch-slot-${idx}`);
+              try {
+                const imgRes = await transport.getSubmissionImages({
+                  submissionId: sub.submissionId,
+                  questionIndices: [idx],
+                  teacherPin: currentTeacherPin
+                });
+                const merged = {
+                  ...(cachedSubmissionImages.get(sub.submissionId) || {}),
+                  ...(sub.canvasImages || {}),
+                  ...((imgRes && imgRes.canvasImages) || {})
+                };
+                sub.canvasImages = merged;
+                cachedSubmissionImages.set(sub.submissionId, merged);
+                if (!selectedSub || selectedSub.submissionId !== sub.submissionId || !slot) return;
+                const url = merged[idx];
+                slot.innerHTML = url
+                  ? `<img src="${url}" alt="กระดาษทดข้อ ${idx + 1}" class="mx-auto max-h-80 w-full object-contain">`
+                  : 'ไม่พบภาพกระดาษทดในข้อนี้';
+              } catch {
+                scratchLoaded = false;
+                if (selectedSub && selectedSub.submissionId === sub.submissionId && slot) {
+                  slot.innerHTML = '<span class="text-rose-500">โหลดภาพกระดาษทดไม่สำเร็จ กรุณากดลองใหม่อีกครั้ง</span>';
+                }
+              }
+            }
+          };
+
+          card.appendChild(headerBtn);
+          card.appendChild(drawer);
           container.appendChild(card);
           return;
         }
