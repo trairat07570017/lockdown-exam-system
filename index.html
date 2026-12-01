@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0">
   <title>ระบบสอบออนไลน์แบบล็อกดาวน์ (Lockdown Exam System)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -23,19 +23,27 @@
       user-select: text;
       -webkit-touch-callout: default;
     }
-    #exam-screen #question-text,
-    #exam-screen #mcq-container,
+    :root {
+      --exam-font-scale: 1;
+    }
+    #exam-screen #questions-stream,
+    #exam-screen .exam-question-card,
     #exam-screen .choice-card,
-    #exam-screen #scratch-section {
+    #exam-screen .canvas-box-wrap {
       -webkit-user-select: none;
       user-select: none;
       -webkit-touch-callout: none;
+    }
+    .exam-scalable-text {
+      font-size: calc(1rem * var(--exam-font-scale));
+      line-height: 1.65;
     }
     img {
       pointer-events: none;
       -webkit-user-drag: none;
     }
-    #exam-screen.privacy-blurred {
+    #exam-screen.privacy-blurred,
+    #scratchpad-modal.privacy-blurred {
       filter: blur(18px);
       transition: filter 0.04s linear;
     }
@@ -45,15 +53,15 @@
       position: fixed;
       inset: 0;
       z-index: 40;
-      opacity: 0.13;
+      opacity: 0.12;
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       grid-template-rows: repeat(6, 1fr);
       overflow: hidden;
+      will-change: transform;
     }
     .watermark-item {
       transform: rotate(-24deg);
-      transition: transform 1.8s ease-in-out;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -62,13 +70,13 @@
       color: #0f172a;
       white-space: nowrap;
     }
-    canvas { touch-action: none; }
-    canvas.scroll-mode { touch-action: pan-y; pointer-events: none; }
-    button, .choice-card, a { touch-action: manipulation; }
-    #exam-screen, #exam-screen main {
-      overscroll-behavior-y: contain;
-      -webkit-overflow-scrolling: touch;
+    .scratch-canvas-el {
+      touch-action: pan-x pan-y pinch-zoom;
     }
+    .scratch-canvas-el.touch-draw-active {
+      touch-action: none;
+    }
+    button, .choice-card, a { touch-action: manipulation; }
     .choice-card:hover { border-color: #3b82f6; background-color: #eff6ff; }
     .choice-card.selected { border-color: #2563eb; background-color: #dbeafe; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); }
     @media print {
@@ -228,99 +236,98 @@
     </div>
   </div>
 
-  <!-- 3. MAIN EXAM SCREEN -->
-  <div id="exam-screen" class="hidden flex-col h-screen supports-[height:100dvh]:h-[100dvh] overflow-hidden">
-    <header class="bg-white border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between shadow-sm z-30">
-      <div class="flex items-center gap-3">
-        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-        <div>
-          <div id="header-subject" class="font-bold text-slate-800 text-sm sm:text-base leading-tight"></div>
-          <div class="text-xs text-slate-500">
-            <span id="header-student-name" class="font-semibold text-slate-700"></span> (<span id="header-student-id"></span>)
+  <!-- 3. MAIN EXAM SCREEN (Single-Scroll View + Native Pinch-Zoom + Stylus-First Canvases) -->
+  <div id="exam-screen" class="hidden flex-col min-h-screen">
+    <div class="sticky top-0 z-30 shadow-sm bg-white">
+      <header class="border-b border-slate-200 px-3 sm:px-6 py-2 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse flex-shrink-0"></span>
+          <div class="min-w-0">
+            <div id="header-subject" class="font-bold text-slate-800 text-xs sm:text-base leading-tight truncate"></div>
+            <div class="text-[11px] sm:text-xs text-slate-500 truncate">
+              <span id="header-student-name" class="font-semibold text-slate-700"></span> (<span id="header-student-id"></span>)
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="flex items-center gap-2 sm:gap-3">
-        <span id="offline-save-pill" class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium">
-          ✓ บันทึกลงเครื่องอัตโนมัติ
-        </span>
-        <div class="bg-slate-900 text-amber-400 px-3 py-1 rounded-lg font-mono font-bold text-base shadow-inner" id="exam-timer">
-          50:00
+        <div class="flex items-center gap-1.5 sm:gap-2.5 flex-wrap">
+          <span id="offline-save-pill" class="hidden md:inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium">
+            ✓ บันทึกอัตโนมัติ
+          </span>
+          <!-- In-page Font Zoom Controls (avoids opening browser Aa menu & blur) -->
+          <div class="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50 overflow-hidden text-xs font-bold">
+            <button type="button" id="btn-font-dec" class="px-2 py-1 hover:bg-slate-200 text-slate-700" title="ลดขนาดตัวอักษร">A-</button>
+            <button type="button" id="btn-font-reset" class="px-2 py-1 border-x border-slate-300 bg-white text-slate-600 text-[11px] font-mono" title="รีเซ็ต 100%">100%</button>
+            <button type="button" id="btn-font-inc" class="px-2 py-1 hover:bg-slate-200 text-slate-700" title="เพิ่มขนาดตัวอักษร">A+</button>
+          </div>
+          <button type="button" id="btn-open-scratchpad-modal" class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold rounded-lg">
+            🧮 กระดาษทด
+          </button>
+          <div class="bg-slate-900 text-amber-400 px-2.5 py-1 rounded-lg font-mono font-bold text-sm sm:text-base shadow-inner" id="exam-timer">
+            50:00
+          </div>
+          <button type="button" id="btn-submit-exam" class="px-3 sm:px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold rounded-lg shadow">
+            ส่งข้อสอบ
+          </button>
         </div>
-        <button type="button" id="btn-submit-exam" class="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-lg shadow">
-          ส่งข้อสอบ
-        </button>
-      </div>
-    </header>
+      </header>
 
-    <!-- Question Navigator -->
-    <div class="bg-slate-50 border-b border-slate-200 px-4 sm:px-6 py-2 flex items-center justify-between overflow-x-auto gap-3 z-20">
-      <div id="question-palette" class="flex items-center gap-1.5"></div>
-      <div class="text-xs text-slate-500 font-medium whitespace-nowrap">
-        ตอบแล้ว: <span id="answered-count" class="font-bold text-emerald-600">0</span>/<span id="total-q-count">10</span>
+      <!-- Sticky Question Jump Navigator -->
+      <div class="bg-slate-50 border-b border-slate-200 px-3 sm:px-6 py-2 flex items-center justify-between overflow-x-auto gap-3">
+        <div id="question-palette" class="flex items-center gap-1.5"></div>
+        <div class="text-xs text-slate-500 font-medium whitespace-nowrap flex-shrink-0">
+          ตอบแล้ว: <span id="answered-count" class="font-bold text-emerald-600">0</span>/<span id="total-q-count">10</span>
+        </div>
       </div>
     </div>
 
-    <!-- Main Body -->
-    <main class="flex-1 overflow-y-auto p-4 sm:p-5 bg-slate-100 flex flex-col lg:flex-row gap-5">
-      <!-- Left: Question Prompt & Input / MCQ Choices -->
-      <section class="w-full lg:w-1/2 flex flex-col gap-3">
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 flex-1 flex flex-col justify-between overflow-y-auto">
-          <div>
-            <div class="flex items-center justify-between mb-3">
-              <span id="question-badge" class="px-3 py-1 bg-blue-100 text-blue-800 text-xs font-bold rounded-full"></span>
-              <span id="pisa-tag" class="hidden px-2.5 py-0.5 bg-purple-100 text-purple-700 text-xs font-semibold rounded border border-purple-200">★ แนว PISA</span>
-            </div>
-
-            <div id="question-text" class="text-slate-800 text-base leading-relaxed mb-5"></div>
-
-            <!-- MCQ Choices Box -->
-            <div id="mcq-container" class="hidden space-y-2.5 mb-4"></div>
-          </div>
-
-          <!-- Constructed Final Answer Input Box -->
-          <div id="constructed-answer-box" class="hidden border-t border-slate-100 pt-4">
-            <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-bold text-slate-600 uppercase">คำตอบสุดท้าย (Final Answer):</label>
-              <div class="flex flex-wrap gap-1" id="math-symbol-bar"></div>
-            </div>
-            <input type="text" id="answer-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="กรอกคำตอบสุดท้าย..." class="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none text-base">
-          </div>
+    <!-- Single-Scroll Question Stream -->
+    <main class="flex-1 bg-slate-100 py-4 sm:py-6 px-3 sm:px-6">
+      <div class="max-w-4xl mx-auto space-y-5">
+        <div class="bg-blue-50 border border-blue-200 text-blue-900 rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span>📜 <b>โหมดรันยาวทุกข้อ:</b> เลื่อนทำต่อเนื่องได้เลย • ถ่าง 2 นิ้วเพื่อซูม หรือกด <b>A-/A+</b> ด้านบน • ข้อเขียนใช้ปากกาวาดได้เลย (หรือกด <b>✍ เขียนด้วยนิ้ว</b> บนกระดาน)</span>
         </div>
 
-        <div class="flex items-center justify-between">
-          <button type="button" id="btn-prev" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium rounded-lg text-sm shadow-sm">← ข้อย้อนกลับ</button>
-          <button type="button" id="btn-next" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg text-sm shadow">ข้อถัดไป →</button>
-        </div>
-      </section>
+        <div id="questions-stream" class="space-y-5"></div>
 
-      <!-- Right: Digital Work Canvas -->
-      <section id="scratch-section" class="w-full lg:w-1/2 flex flex-col bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden min-h-[300px] lg:min-h-[380px] transition-all duration-200">
-        <div class="bg-slate-50 border-b border-slate-200 px-3 py-2 flex items-center justify-between flex-wrap gap-2">
-          <div class="flex items-center gap-1.5">
-            <span id="canvas-title" class="text-xs font-bold text-slate-700 mr-1">✍ กระดานเขียนวิธีทำ / ทดเลข</span>
-            <button type="button" data-pen="#1e293b" class="pen-color-btn w-6 h-6 rounded-full bg-slate-800 border-2 border-white ring-2 ring-blue-500"></button>
-            <button type="button" data-pen="#2563eb" class="pen-color-btn w-6 h-6 rounded-full bg-blue-600 border-2 border-white"></button>
-            <button type="button" data-pen="#dc2626" class="pen-color-btn w-6 h-6 rounded-full bg-red-600 border-2 border-white"></button>
-            <div class="h-4 w-px bg-slate-300 mx-1"></div>
-            <button type="button" id="btn-eraser" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
+        <!-- Bottom Submit Bar -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div class="text-xs text-slate-600">
+            ตรวจสอบคำตอบครบทุกข้อแล้วใช่ไหม? ปัจจุบันตอบแล้ว <b id="bottom-answered-count" class="text-emerald-600">0</b> / <b id="bottom-total-q-count">0</b> ข้อ
           </div>
-          <div class="flex items-center gap-1.5">
-            <button type="button" id="btn-toggle-canvas-scroll" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold lg:hidden">✋ เลื่อนจอ</button>
-            <button type="button" id="btn-toggle-canvas-expand" class="px-2 py-1 text-xs rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold lg:hidden">⛶ ขยายกระดาน</button>
-            <button type="button" id="btn-undo" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
-            <button type="button" id="btn-clear" class="px-2 py-1 text-xs rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100">🗑 ล้าง</button>
-          </div>
+          <button type="button" id="btn-submit-exam-bottom" class="w-full sm:w-auto px-6 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow text-sm">
+            ✓ ส่งข้อสอบทั้งหมด
+          </button>
         </div>
-        <div class="flex-1 relative bg-white cursor-crosshair">
-          <canvas id="scratch-canvas" class="absolute inset-0 w-full h-full"></canvas>
-          <div id="canvas-empty-hint" class="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-300 text-xs">
-            เขียนแสดงวิธีทำด้วยปากกาสไตลัส นิ้ว หรือเมาส์ที่นี่
-          </div>
-        </div>
-      </section>
+      </div>
     </main>
+  </div>
+
+  <!-- 3.0 FLOATING MCQ SCRATCHPAD MODAL (Optional rough work for MCQ items) -->
+  <div id="scratchpad-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl flex flex-col overflow-hidden h-[82vh]">
+      <div class="bg-slate-50 border-b border-slate-200 px-3 sm:px-4 py-2.5 flex items-center justify-between flex-wrap gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-xs font-bold text-slate-800">🧮 กระดาษทดเลข</span>
+          <select id="scratchpad-q-select" class="text-xs border border-slate-300 rounded-lg px-2 py-1 bg-white font-semibold"></select>
+          <button type="button" data-pen="#1e293b" class="modal-pen-btn w-6 h-6 rounded-full bg-slate-800 border-2 border-white ring-2 ring-blue-500"></button>
+          <button type="button" data-pen="#2563eb" class="modal-pen-btn w-6 h-6 rounded-full bg-blue-600 border-2 border-white"></button>
+          <button type="button" data-pen="#dc2626" class="modal-pen-btn w-6 h-6 rounded-full bg-red-600 border-2 border-white"></button>
+          <button type="button" id="btn-modal-eraser" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="btn-modal-undo" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
+          <button type="button" id="btn-modal-clear" class="px-2 py-1 text-xs rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100">🗑 ล้าง</button>
+          <button type="button" id="btn-close-scratchpad-modal" class="px-3 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold">✕ ปิด</button>
+        </div>
+      </div>
+      <div class="flex-1 relative bg-white cursor-crosshair">
+        <canvas id="modal-scratch-canvas" class="scratch-canvas-el touch-draw-active absolute inset-0 w-full h-full"></canvas>
+        <div id="modal-canvas-empty-hint" class="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-300 text-xs">
+          ใช้ปากกาหรือนิ้วทดเลขที่นี่ได้เลย (บันทึกแยกตามข้ออัตโนมัติ)
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- 3.1 CONFIRM SUBMIT MODAL (Custom In-DOM modal to prevent window.blur / exit fullscreen) -->
@@ -480,12 +487,12 @@
     let guardInterval = null;
     let watermarkInterval = null;
     let sessionCheckInterval = null;
-    let canvas, ctx;
-    let canvasDisplayScale = 1;
-    let isDrawing = false;
-    let currentTool = 'pen';
-    let currentColor = '#1e293b';
-    let currentStroke = null;
+    let canvasControllers = {};
+    let modalCanvasCtrl = null;
+    let modalScratchQIdx = 0;
+    let fontScale = 1;
+    let pendingStrokeTimers = {};
+    let pendingStrokeCache = {};
     let renderedPngCache = {};
     let pendingSubmitPngs = null;
     let isSubmitting = false;
@@ -675,23 +682,17 @@
       await initEngine(selectEl.value);
     });
 
-    // Math symbol quick-bar
     const mathSymbols = ['√', '^', 'log', 'ln', '≤', '≥', '≠', '∞', 'π', 'ℝ', '∈'];
-    const symBar = document.getElementById('math-symbol-bar');
-    mathSymbols.forEach((sym) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'px-1.5 py-0.5 text-xs bg-slate-100 hover:bg-blue-100 border border-slate-300 rounded font-mono';
-      btn.innerText = sym;
-      btn.onclick = () => {
-        const inp = document.getElementById('answer-input');
-        const start = inp.selectionStart || inp.value.length;
-        inp.value = inp.value.slice(0, start) + sym + inp.value.slice(start);
-        inp.focus();
-        saveAnswerInput();
-      };
-      symBar.appendChild(btn);
-    });
+
+    function setExamFontScale(nextScale) {
+      fontScale = Math.max(0.8, Math.min(1.8, Math.round(nextScale * 10) / 10));
+      document.documentElement.style.setProperty('--exam-font-scale', String(fontScale));
+      const resetBtn = document.getElementById('btn-font-reset');
+      if (resetBtn) resetBtn.innerText = `${Math.round(fontScale * 100)}%`;
+    }
+    document.getElementById('btn-font-dec').onclick = () => setExamFontScale(fontScale - 0.1);
+    document.getElementById('btn-font-inc').onclick = () => setExamFontScale(fontScale + 0.1);
+    document.getElementById('btn-font-reset').onclick = () => setExamFontScale(1);
 
     // Login Handler (Auto-Roster Authentication & Single Active Session)
     document.getElementById('login-form').addEventListener('submit', async (e) => {
@@ -898,14 +899,16 @@
       document.getElementById('header-student-name').innerText = state.student.name;
       document.getElementById('header-student-id').innerText = `${state.student.id} (${state.student.classroom})`;
       document.getElementById('total-q-count').innerText = currentExamSet.questions.length;
+      document.getElementById('bottom-total-q-count').innerText = currentExamSet.questions.length;
 
       resetViewportBaseline();
       buildWatermarks(state.student);
-      initCanvas();
       initPalette();
+      initScratchpadModal();
+      buildExamQuestionsStream();
+      updatePaletteAndCount();
       startTimerLoop();
       startSessionHeartbeat(runHeartbeatImmediately);
-      loadQuestion(state.currentQIndex || 0);
       attachSecurityListeners();
       if (state.phase === 'LOCKED') {
         applyPrivacyBlur(true);
@@ -925,12 +928,11 @@
       });
       const label = `${student.name} (${student.id}) • ${timeStr}`;
       watermarkTick += 1;
-      const driftX = Math.round(Math.sin(watermarkTick / 6) * 14);
-      const driftY = Math.round(Math.cos(watermarkTick / 8) * 10);
-      layer.querySelectorAll('.watermark-item').forEach((item, idx) => {
-        item.innerText = label;
-        const offsetSign = idx % 2 === 0 ? 1 : -1;
-        item.style.transform = `translate(${driftX * offsetSign}px, ${driftY * offsetSign}px) rotate(-24deg)`;
+      const driftX = Math.round(Math.sin(watermarkTick / 2) * 14);
+      const driftY = Math.round(Math.cos(watermarkTick / 3) * 10);
+      layer.style.transform = `translate3d(${driftX}px, ${driftY}px, 0)`;
+      layer.querySelectorAll('.watermark-item').forEach((item) => {
+        item.textContent = label;
       });
     }
 
@@ -945,13 +947,14 @@
       }
       updateWatermarkCells(student);
       clearInterval(watermarkInterval);
+      // 4s cadence avoids compositor jitter on Retina iPad canvases while still showing live seconds
       watermarkInterval = setInterval(() => {
         if (!engine) return;
         const st = engine.getState();
         if (st.phase === 'ACTIVE' || st.phase === 'LOCKED') {
           updateWatermarkCells(st.student || student);
         }
-      }, 1000);
+      }, 4000);
     }
 
     function initPalette() {
@@ -962,9 +965,18 @@
         btn.type = 'button';
         btn.id = `palette-btn-${idx}`;
         btn.innerText = idx + 1;
-        btn.onclick = () => switchQuestion(idx);
+        btn.onclick = () => jumpToQuestion(idx);
         palette.appendChild(btn);
       });
+    }
+
+    function jumpToQuestion(idx) {
+      engine.setCurrentQuestion(idx);
+      updatePaletteAndCount();
+      const card = document.getElementById(`q-card-${idx}`);
+      if (card && typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
     }
 
     function updatePaletteAndCount() {
@@ -976,96 +988,174 @@
         if (hasAns) answered++;
         const btn = document.getElementById(`palette-btn-${i}`);
         if (btn) {
-          btn.className = `w-8 h-8 flex-shrink-0 rounded-lg text-xs font-bold flex items-center justify-center border transition-all ${
+          btn.className = `w-8 h-8 flex-shrink-0 rounded-lg text-xs font-bold flex items-center justify-center border transition-colors ${
             i === st.currentQIndex
               ? 'bg-blue-600 text-white border-blue-600 shadow'
               : hasAns
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
                 : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
           }`;
-          if (i === st.currentQIndex && typeof btn.scrollIntoView === 'function') {
-            btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-          }
         }
       });
       document.getElementById('answered-count').innerText = answered;
+      const bottomAns = document.getElementById('bottom-answered-count');
+      if (bottomAns) bottomAns.innerText = answered;
     }
 
-    function loadQuestion(idx) {
-      engine.setCurrentQuestion(idx);
-      const q = currentExamSet.questions[idx];
+    function buildExamQuestionsStream() {
+      const stream = document.getElementById('questions-stream');
+      stream.innerHTML = '';
+      canvasControllers = {};
       const st = engine.getState();
 
-      document.getElementById('question-badge').innerText = `ข้อที่ ${idx + 1} (${q.points} คะแนน) • ${q.type === 'mcq' ? 'ปรนัย' : 'อัตนัย'}`;
-      document.getElementById('pisa-tag').classList.toggle('hidden', !q.isPisa);
+      currentExamSet.questions.forEach((q, idx) => {
+        const currentAns = st.answers[idx] || {};
+        const card = document.createElement('article');
+        card.id = `q-card-${idx}`;
+        card.className = 'exam-question-card bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4';
 
-      const qText = document.getElementById('question-text');
-      qText.innerHTML = q.promptHtml;
+        // Card header
+        const headerDiv = document.createElement('div');
+        headerDiv.className = 'flex items-center justify-between flex-wrap gap-2';
+        headerDiv.innerHTML = `
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-3 py-1 bg-blue-100 text-blue-800 text-xs font-bold rounded-full">ข้อที่ ${idx + 1} (${q.points} คะแนน) • ${q.type === 'mcq' ? 'ปรนัย' : 'อัตนัย'}</span>
+            ${q.isPisa ? '<span class="px-2.5 py-0.5 bg-purple-100 text-purple-700 text-xs font-semibold rounded border border-purple-200">★ แนว PISA</span>' : ''}
+          </div>
+          ${q.type === 'mcq' ? `<button type="button" data-scratch-q="${idx}" class="btn-open-q-scratch px-2.5 py-1 text-xs rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold">🧮 ทดเลขข้อนี้</button>` : ''}
+        `;
+        card.appendChild(headerDiv);
 
-      const mcqBox = document.getElementById('mcq-container');
-      const ansBox = document.getElementById('constructed-answer-box');
-      const ansInput = document.getElementById('answer-input');
-      const currentAns = st.answers[idx] || {};
+        // Prompt HTML
+        const promptDiv = document.createElement('div');
+        promptDiv.className = 'text-slate-800 exam-scalable-text leading-relaxed';
+        promptDiv.innerHTML = q.promptHtml;
+        card.appendChild(promptDiv);
 
-      if (q.type === 'mcq') {
-        mcqBox.classList.remove('hidden');
-        ansBox.classList.add('hidden');
-        mcqBox.innerHTML = '';
-        (q.choices || []).forEach((ch) => {
-          const card = document.createElement('button');
-          card.type = 'button';
-          card.className = `choice-card w-full text-left px-4 py-3 rounded-xl border border-slate-200 flex items-center gap-3 transition-all ${
-            currentAns.choiceId === ch.id ? 'selected' : 'bg-white'
-          }`;
-          card.innerHTML = `<span class="w-7 h-7 rounded-full border border-slate-300 flex items-center justify-center text-sm font-bold flex-shrink-0 ${currentAns.choiceId === ch.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50'}">${ch.id}</span><span class="text-sm sm:text-base">${ch.label}</span>`;
-          card.onclick = () => {
-            engine.recordAnswer(idx, { choiceId: ch.id });
-            loadQuestion(idx);
-          };
-          mcqBox.appendChild(card);
-        });
-        document.getElementById('canvas-title').innerText = '✍ กระดาษทดเลข (ไม่บังคับ)';
-      } else {
-        mcqBox.classList.add('hidden');
-        ansBox.classList.remove('hidden');
-        ansInput.value = currentAns.textValue || '';
-        ansInput.placeholder = q.answerHint || 'กรอกคำตอบสุดท้าย...';
-        document.getElementById('canvas-title').innerText = '✍ พื้นที่เขียนวิธีทำ (ส่งให้ครูตรวจ)';
-      }
+        if (q.type === 'mcq') {
+          const mcqBox = document.createElement('div');
+          mcqBox.id = `mcq-list-${idx}`;
+          mcqBox.className = 'space-y-2.5 pt-1';
+
+          (q.choices || []).forEach((ch) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.choiceId = ch.id;
+            const isSel = currentAns.choiceId === ch.id;
+            btn.className = `choice-card w-full text-left px-4 py-3 rounded-xl border border-slate-200 flex items-center gap-3 transition-colors ${
+              isSel ? 'selected' : 'bg-white'
+            }`;
+            btn.innerHTML = `
+              <span class="choice-pill w-7 h-7 rounded-full border border-slate-300 flex items-center justify-center text-sm font-bold flex-shrink-0 ${
+                isSel ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50'
+              }">${ch.id}</span>
+              <span class="exam-scalable-text">${ch.label}</span>
+            `;
+            btn.onclick = () => {
+              engine.setCurrentQuestion(idx);
+              engine.recordAnswer(idx, { choiceId: ch.id });
+              mcqBox.querySelectorAll('.choice-card').forEach((c) => {
+                const match = c.dataset.choiceId === ch.id;
+                c.classList.toggle('selected', match);
+                c.classList.toggle('bg-white', !match);
+                const pill = c.querySelector('.choice-pill');
+                if (pill) {
+                  pill.className = `choice-pill w-7 h-7 rounded-full border border-slate-300 flex items-center justify-center text-sm font-bold flex-shrink-0 ${
+                    match ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50'
+                  }`;
+                }
+              });
+              updatePaletteAndCount();
+            };
+            mcqBox.appendChild(btn);
+          });
+          card.appendChild(mcqBox);
+
+          const scratchBtn = headerDiv.querySelector('.btn-open-q-scratch');
+          if (scratchBtn) {
+            scratchBtn.onclick = () => openScratchpadModal(idx);
+          }
+        } else {
+          // Constructed final answer box + Math symbols + Inline Digital Work Canvas
+          const ansBox = document.createElement('div');
+          ansBox.className = 'border-t border-slate-100 pt-4 space-y-3';
+          ansBox.innerHTML = `
+            <div>
+              <div class="flex items-center justify-between flex-wrap gap-2 mb-1.5">
+                <label class="text-xs font-bold text-slate-600 uppercase">คำตอบสุดท้าย (Final Answer):</label>
+                <div class="flex flex-wrap gap-1" id="sym-bar-${idx}"></div>
+              </div>
+              <input type="text" id="answer-input-${idx}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                placeholder="${(q.answerHint || 'กรอกคำตอบสุดท้าย...').replace(/"/g, '&quot;')}"
+                class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none text-base">
+            </div>
+            <div id="canvas-section-${idx}" class="canvas-box-wrap flex flex-col bg-white rounded-xl border border-slate-300 overflow-hidden">
+              <div class="bg-slate-50 border-b border-slate-200 px-3 py-2 flex items-center justify-between flex-wrap gap-2">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-bold text-slate-700 mr-1">✍ แสดงวิธีทำ:</span>
+                  <button type="button" data-pen="#1e293b" class="pen-btn-${idx} w-6 h-6 rounded-full bg-slate-800 border-2 border-white ring-2 ring-blue-500"></button>
+                  <button type="button" data-pen="#2563eb" class="pen-btn-${idx} w-6 h-6 rounded-full bg-blue-600 border-2 border-white"></button>
+                  <button type="button" data-pen="#dc2626" class="pen-btn-${idx} w-6 h-6 rounded-full bg-red-600 border-2 border-white"></button>
+                  <div class="h-4 w-px bg-slate-300 mx-0.5"></div>
+                  <button type="button" id="btn-eraser-${idx}" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button type="button" id="btn-touch-draw-${idx}" class="px-2.5 py-1 text-xs rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold">✍ เขียนด้วยนิ้ว: ปิด</button>
+                  <button type="button" id="btn-expand-${idx}" class="px-2 py-1 text-xs rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold">⛶ ขยาย</button>
+                  <button type="button" id="btn-undo-${idx}" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
+                  <button type="button" id="btn-clear-${idx}" class="px-2 py-1 text-xs rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100">🗑 ล้าง</button>
+                </div>
+              </div>
+              <div class="relative bg-white cursor-crosshair h-[340px] sm:h-[400px]" id="canvas-stage-${idx}">
+                <canvas id="scratch-canvas-${idx}" class="scratch-canvas-el absolute inset-0 w-full h-full"></canvas>
+                <div id="canvas-empty-hint-${idx}" class="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-400 text-xs px-4 text-center">
+                  ใช้ปากกาสไตลัส/เมาส์เขียนได้ทันที • ส่วนนิ้วมือใช้เลื่อนและซูมจอ (กดปุ่ม "✍ เขียนด้วยนิ้ว" ด้านบนเมื่อต้องการใช้นิ้ววาด)
+                </div>
+              </div>
+            </div>
+          `;
+          card.appendChild(ansBox);
+
+          const inp = ansBox.querySelector(`#answer-input-${idx}`);
+          inp.value = currentAns.textValue || '';
+          inp.addEventListener('input', () => {
+            engine.setCurrentQuestion(idx);
+            engine.recordAnswer(idx, { textValue: inp.value });
+            updatePaletteAndCount();
+          });
+
+          const symBar = ansBox.querySelector(`#sym-bar-${idx}`);
+          mathSymbols.forEach((sym) => {
+            const sb = document.createElement('button');
+            sb.type = 'button';
+            sb.className = 'px-1.5 py-0.5 text-xs bg-slate-100 hover:bg-blue-100 border border-slate-300 rounded font-mono';
+            sb.innerText = sym;
+            sb.onclick = () => {
+              const start = inp.selectionStart || inp.value.length;
+              inp.value = inp.value.slice(0, start) + sym + inp.value.slice(start);
+              inp.focus();
+              engine.setCurrentQuestion(idx);
+              engine.recordAnswer(idx, { textValue: inp.value });
+              updatePaletteAndCount();
+            };
+            symBar.appendChild(sb);
+          });
+        }
+
+        stream.appendChild(card);
+
+        if (q.type !== 'mcq') {
+          initConstructedCanvasCard(idx);
+        }
+      });
 
       if (window.renderMathInElement) {
-        renderMathInElement(document.getElementById('exam-screen'), {
+        renderMathInElement(stream, {
           delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
           throwOnError: false
         });
       }
-
-      document.getElementById('btn-prev').disabled = (idx === 0);
-      document.getElementById('btn-next').disabled = (idx === currentExamSet.questions.length - 1);
-
-      updatePaletteAndCount();
-      redrawCanvasFromState(idx);
     }
-
-    function saveAnswerInput() {
-      const st = engine.getState();
-      engine.recordAnswer(st.currentQIndex, { textValue: document.getElementById('answer-input').value });
-      updatePaletteAndCount();
-    }
-    document.getElementById('answer-input').addEventListener('input', saveAnswerInput);
-
-    function switchQuestion(targetIdx) {
-      captureCanvasPng(engine.getState().currentQIndex);
-      loadQuestion(targetIdx);
-    }
-    document.getElementById('btn-prev').onclick = () => {
-      const cur = engine.getState().currentQIndex;
-      if (cur > 0) switchQuestion(cur - 1);
-    };
-    document.getElementById('btn-next').onclick = () => {
-      const cur = engine.getState().currentQIndex;
-      if (cur < currentExamSet.questions.length - 1) switchQuestion(cur + 1);
-    };
 
     // Timer
     function startTimerLoop() {
@@ -1104,8 +1194,9 @@
       if (examScreen) {
         examScreen.classList.toggle('privacy-blurred', Boolean(enabled));
       }
-      if (canvas) {
-        canvas.style.filter = enabled ? 'blur(18px)' : 'none';
+      const scratchModal = document.getElementById('scratchpad-modal');
+      if (scratchModal) {
+        scratchModal.classList.toggle('privacy-blurred', Boolean(enabled));
       }
     }
 
@@ -1253,141 +1344,47 @@
       }
     };
 
-    // Toggle Mobile Canvas Scroll Mode (prevents canvas from trapping finger when scrolling on phone/tablet)
-    const scrollModeBtn = document.getElementById('btn-toggle-canvas-scroll');
-    if (scrollModeBtn) {
-      scrollModeBtn.onclick = () => {
-        if (!canvas) return;
-        const isScrollMode = canvas.classList.toggle('scroll-mode');
-        if (isScrollMode) {
-          scrollModeBtn.innerText = '✍ โหมดเขียน';
-          scrollModeBtn.classList.replace('bg-white', 'bg-amber-100');
-          scrollModeBtn.classList.replace('border-slate-300', 'border-amber-400');
-          scrollModeBtn.classList.replace('text-slate-700', 'text-amber-800');
-        } else {
-          scrollModeBtn.innerText = '✋ เลื่อนจอ';
-          scrollModeBtn.classList.replace('bg-amber-100', 'bg-white');
-          scrollModeBtn.classList.replace('border-amber-400', 'border-slate-300');
-          scrollModeBtn.classList.replace('text-amber-800', 'text-slate-700');
+    function getStrokeListForQuestion(idx) {
+      if (pendingStrokeCache[idx] !== undefined) return pendingStrokeCache[idx];
+      return (engine && engine.getState().strokeHistory[idx]) || [];
+    }
+
+    function scheduleStrokePersist(idx, strokes) {
+      pendingStrokeCache[idx] = strokes;
+      delete renderedPngCache[idx];
+      clearTimeout(pendingStrokeTimers[idx]);
+      pendingStrokeTimers[idx] = setTimeout(() => {
+        delete pendingStrokeTimers[idx];
+        const toSave = pendingStrokeCache[idx];
+        delete pendingStrokeCache[idx];
+        if (engine && toSave !== undefined) {
+          engine.recordStrokes(idx, toSave);
         }
-      };
+      }, 350);
     }
 
-    // Toggle Mobile Canvas Expand
-    const expandBtn = document.getElementById('btn-toggle-canvas-expand');
-    if (expandBtn) {
-      expandBtn.onclick = () => {
-        const sec = document.getElementById('scratch-section');
-        const isExpanded = sec.classList.toggle('fixed');
-        if (isExpanded) {
-          sec.classList.add('inset-0', 'z-40', 'h-screen');
-          if (canvas && canvas.classList.contains('scroll-mode') && scrollModeBtn) {
-            scrollModeBtn.click();
-          }
-          expandBtn.innerText = '✕ ย่อกระดาน';
-          expandBtn.classList.replace('bg-indigo-50', 'bg-rose-50');
-          expandBtn.classList.replace('text-indigo-700', 'text-rose-700');
-        } else {
-          sec.classList.remove('inset-0', 'z-40', 'h-screen');
-          expandBtn.innerText = '⛶ ขยายกระดาน';
-          expandBtn.classList.replace('bg-rose-50', 'bg-indigo-50');
-          expandBtn.classList.replace('text-rose-700', 'text-indigo-700');
+    function flushPendingStrokePersists() {
+      for (const k of Object.keys(pendingStrokeTimers)) {
+        clearTimeout(pendingStrokeTimers[k]);
+        delete pendingStrokeTimers[k];
+      }
+      if (!engine) {
+        pendingStrokeCache = {};
+        return;
+      }
+      for (const k of Object.keys(pendingStrokeCache)) {
+        const idx = Number(k);
+        if (pendingStrokeCache[k] !== undefined) {
+          engine.recordStrokes(idx, pendingStrokeCache[k]);
         }
-        resizeCanvas();
-        if (engine) redrawCanvasFromState(engine.getState().currentQIndex);
-      };
+        delete pendingStrokeCache[k];
+      }
     }
 
-    // Canvas Drawing Logic
-    function initCanvas() {
-      if (canvas) return;
-      canvas = document.getElementById('scratch-canvas');
-      ctx = canvas.getContext('2d');
-      resizeCanvas();
-      window.addEventListener('resize', () => {
-        resizeCanvas();
-        if (engine) redrawCanvasFromState(engine.getState().currentQIndex);
-      });
-
-      canvas.addEventListener('pointerdown', (e) => {
-        if (!isActivePhase()) return;
-        isDrawing = true;
-        canvas.setPointerCapture(e.pointerId);
-        const rect = canvas.getBoundingClientRect();
-        const x = (e.clientX - rect.left) / (canvasDisplayScale || 1);
-        const y = (e.clientY - rect.top) / (canvasDisplayScale || 1);
-        currentStroke = { tool: currentTool, color: currentColor, width: 2.5, points: [{ x, y }] };
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        document.getElementById('canvas-empty-hint').classList.add('hidden');
-      });
-
-      canvas.addEventListener('pointermove', (e) => {
-        if (!isDrawing || !currentStroke || !isActivePhase()) return;
-        const rect = canvas.getBoundingClientRect();
-        const x = (e.clientX - rect.left) / (canvasDisplayScale || 1);
-        const y = (e.clientY - rect.top) / (canvasDisplayScale || 1);
-        currentStroke.points.push({ x, y });
-        drawSegment(currentStroke, currentStroke.points[currentStroke.points.length - 2], { x, y });
-      });
-
-      const stopDraw = (e) => {
-        if (!isDrawing) return;
-        isDrawing = false;
-        try { canvas.releasePointerCapture(e.pointerId); } catch {}
-        if (currentStroke && currentStroke.points.length > 0) {
-          const idx = engine.getState().currentQIndex;
-          const prev = engine.getState().strokeHistory[idx] || [];
-          engine.recordStrokes(idx, [...prev, currentStroke]);
-          captureCanvasPng(idx);
-        }
-        currentStroke = null;
-      };
-      canvas.addEventListener('pointerup', stopDraw);
-      canvas.addEventListener('pointercancel', stopDraw);
-
-      document.querySelectorAll('.pen-color-btn').forEach((btn) => {
-        btn.onclick = () => {
-          currentTool = 'pen';
-          currentColor = btn.dataset.pen;
-          document.getElementById('btn-eraser').classList.remove('bg-slate-200', 'font-bold');
-          document.querySelectorAll('.pen-color-btn').forEach((b) => b.classList.remove('ring-2', 'ring-blue-500'));
-          btn.classList.add('ring-2', 'ring-blue-500');
-        };
-      });
-
-      document.getElementById('btn-eraser').onclick = () => {
-        currentTool = 'eraser';
-        document.getElementById('btn-eraser').classList.add('bg-slate-200', 'font-bold');
-      };
-
-      document.getElementById('btn-undo').onclick = () => {
-        const idx = engine.getState().currentQIndex;
-        const list = [...(engine.getState().strokeHistory[idx] || [])];
-        list.pop();
-        engine.recordStrokes(idx, list);
-        redrawCanvasFromState(idx);
-        captureCanvasPng(idx);
-      };
-
-      document.getElementById('btn-clear').onclick = () => {
-        const idx = engine.getState().currentQIndex;
-        engine.recordStrokes(idx, []);
-        delete renderedPngCache[idx];
-        redrawCanvasFromState(idx);
-      };
-    }
-
-    function resizeCanvas() {
-      if (!canvas) return;
-      const rect = canvas.parentElement.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.max(1, rect.width) * dpr;
-      canvas.height = Math.max(1, rect.height) * dpr;
-      ctx.setTransform(dpr * canvasDisplayScale, 0, 0, dpr * canvasDisplayScale, 0, 0);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-    }
+    window.addEventListener('pagehide', () => flushPendingStrokePersists());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flushPendingStrokePersists();
+    });
 
     function computeCanvasDisplayScale(strokes, rectWidth, rectHeight) {
       if (!strokes || !strokes.length || rectWidth <= 20 || rectHeight <= 20) return 1;
@@ -1405,7 +1402,8 @@
       return Math.max(0.25, Math.min(1, scaleX, scaleY));
     }
 
-    function drawSegment(strk, p1, p2, targetCtx = ctx) {
+    function drawStrokePath(strk, targetCtx) {
+      if (!strk.points || !strk.points.length) return;
       targetCtx.beginPath();
       if (strk.tool === 'eraser') {
         targetCtx.globalCompositeOperation = 'destination-out';
@@ -1415,29 +1413,355 @@
         targetCtx.strokeStyle = strk.color;
         targetCtx.lineWidth = strk.width;
       }
-      targetCtx.moveTo(p1.x, p1.y);
-      targetCtx.lineTo(p2.x, p2.y);
+      const pts = strk.points;
+      if (pts.length === 1) {
+        targetCtx.moveTo(pts[0].x, pts[0].y);
+        targetCtx.lineTo(pts[0].x + 0.1, pts[0].y + 0.1);
+      } else {
+        targetCtx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length - 1; i++) {
+          const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+          const my = (pts[i].y + pts[i + 1].y) * 0.5;
+          targetCtx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+        }
+        const last = pts[pts.length - 1];
+        targetCtx.lineTo(last.x, last.y);
+      }
       targetCtx.stroke();
     }
 
-    function redrawCanvasFromState(idx) {
-      if (!canvas) return;
-      const rect = canvas.parentElement.getBoundingClientRect();
-      const strokes = engine.getState().strokeHistory[idx] || [];
-      canvasDisplayScale = computeCanvasDisplayScale(strokes, rect.width, rect.height);
-      const dpr = window.devicePixelRatio || 1;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, rect.width, rect.height);
-      ctx.setTransform(dpr * canvasDisplayScale, 0, 0, dpr * canvasDisplayScale, 0, 0);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      document.getElementById('canvas-empty-hint').classList.toggle('hidden', strokes.length > 0);
-      strokes.forEach((strk) => {
-        if (!strk.points.length) return;
-        for (let i = 1; i < strk.points.length; i++) {
-          drawSegment(strk, strk.points[i - 1], strk.points[i]);
+    // Low-Latency Canvas Controller (rAF batched drawing, cached rect, coalesced events, Stylus-first)
+    function createLowLatencyCanvasController({
+      canvasEl,
+      emptyHintEl,
+      getQIdx,
+      initialTouchDraw = false
+    }) {
+      const targetCtx = canvasEl.getContext('2d', { desynchronized: true }) || canvasEl.getContext('2d');
+      let displayScale = 1;
+      let tool = 'pen';
+      let color = '#1e293b';
+      let allowTouchDraw = Boolean(initialTouchDraw);
+      let activePointerId = null;
+      let currentStroke = null;
+      let cachedRect = null;
+      let cachedWidth = 0;
+      let cachedHeight = 0;
+      let queuedPoints = [];
+      let rafId = 0;
+      let renderedIdx = 0;
+
+      canvasEl.classList.toggle('touch-draw-active', allowTouchDraw);
+
+      function resize() {
+        const rect = canvasEl.parentElement.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) return;
+        cachedWidth = rect.width;
+        cachedHeight = rect.height;
+        const dpr = window.devicePixelRatio || 1;
+        canvasEl.width = Math.max(1, Math.round(rect.width * dpr));
+        canvasEl.height = Math.max(1, Math.round(rect.height * dpr));
+        redraw();
+      }
+
+      function redraw() {
+        const idx = getQIdx();
+        const strokes = getStrokeListForQuestion(idx);
+        const w = cachedWidth || canvasEl.parentElement.getBoundingClientRect().width;
+        const h = cachedHeight || canvasEl.parentElement.getBoundingClientRect().height;
+        if (w < 2 || h < 2) return;
+        displayScale = computeCanvasDisplayScale(strokes, w, h);
+        const dpr = window.devicePixelRatio || 1;
+        targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        targetCtx.clearRect(0, 0, w, h);
+        targetCtx.setTransform(dpr * displayScale, 0, 0, dpr * displayScale, 0, 0);
+        targetCtx.lineCap = 'round';
+        targetCtx.lineJoin = 'round';
+        if (emptyHintEl) {
+          emptyHintEl.classList.toggle('hidden', strokes.length > 0 || Boolean(currentStroke));
+        }
+        strokes.forEach((s) => drawStrokePath(s, targetCtx));
+      }
+
+      function flushQueuedPoints() {
+        rafId = 0;
+        if (!currentStroke || queuedPoints.length === 0) return;
+        const pts = currentStroke.points;
+        const startIdx = Math.max(1, renderedIdx);
+        for (let i = 0; i < queuedPoints.length; i++) {
+          const pt = queuedPoints[i];
+          const prev = pts[pts.length - 1];
+          const dx = pt.x - prev.x;
+          const dy = pt.y - prev.y;
+          if ((dx * dx + dy * dy) >= 2.25) {
+            pts.push(pt);
+          }
+        }
+        queuedPoints = [];
+        if (pts.length > startIdx) {
+          targetCtx.beginPath();
+          if (currentStroke.tool === 'eraser') {
+            targetCtx.globalCompositeOperation = 'destination-out';
+            targetCtx.lineWidth = 18;
+          } else {
+            targetCtx.globalCompositeOperation = 'source-over';
+            targetCtx.strokeStyle = currentStroke.color;
+            targetCtx.lineWidth = currentStroke.width;
+          }
+          const from = Math.max(0, startIdx - 1);
+          targetCtx.moveTo(pts[from].x, pts[from].y);
+          for (let i = from + 1; i < pts.length; i++) {
+            targetCtx.lineTo(pts[i].x, pts[i].y);
+          }
+          targetCtx.stroke();
+          renderedIdx = pts.length - 1;
+        }
+      }
+
+      canvasEl.addEventListener('pointerdown', (e) => {
+        if (!isActivePhase()) return;
+        if (e.pointerType === 'touch' && !allowTouchDraw) return;
+        if (activePointerId !== null) return;
+        if (e.pointerType === 'pen') e.preventDefault();
+
+        activePointerId = e.pointerId;
+        try { canvasEl.setPointerCapture(e.pointerId); } catch {}
+        cachedRect = canvasEl.getBoundingClientRect();
+        const scale = displayScale || 1;
+        const x = (e.clientX - cachedRect.left) / scale;
+        const y = (e.clientY - cachedRect.top) / scale;
+        currentStroke = { tool, color, width: 2.5, points: [{ x, y }] };
+        queuedPoints = [];
+        renderedIdx = 0;
+        if (emptyHintEl) emptyHintEl.classList.add('hidden');
+
+        // Paint initial dot immediately for crisp stylus tap feedback
+        targetCtx.beginPath();
+        if (tool === 'eraser') {
+          targetCtx.globalCompositeOperation = 'destination-out';
+          targetCtx.lineWidth = 18;
+        } else {
+          targetCtx.globalCompositeOperation = 'source-over';
+          targetCtx.strokeStyle = color;
+          targetCtx.lineWidth = 2.5;
+        }
+        targetCtx.moveTo(x, y);
+        targetCtx.lineTo(x + 0.1, y + 0.1);
+        targetCtx.stroke();
+      });
+
+      canvasEl.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== activePointerId || !currentStroke || !isActivePhase()) return;
+        if (!cachedRect) cachedRect = canvasEl.getBoundingClientRect();
+        const scale = displayScale || 1;
+        const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+        const list = events && events.length ? events : [e];
+        for (let i = 0; i < list.length; i++) {
+          queuedPoints.push({
+            x: (list[i].clientX - cachedRect.left) / scale,
+            y: (list[i].clientY - cachedRect.top) / scale
+          });
+        }
+        if (!rafId) {
+          rafId = requestAnimationFrame(flushQueuedPoints);
         }
       });
+
+      const stopDraw = (e) => {
+        if (e.pointerId !== activePointerId) return;
+        activePointerId = null;
+        try { canvasEl.releasePointerCapture(e.pointerId); } catch {}
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        flushQueuedPoints();
+        if (currentStroke && currentStroke.points.length > 0) {
+          const idx = getQIdx();
+          const prev = getStrokeListForQuestion(idx);
+          scheduleStrokePersist(idx, [...prev, currentStroke]);
+        }
+        currentStroke = null;
+        cachedRect = null;
+      };
+      canvasEl.addEventListener('pointerup', stopDraw);
+      canvasEl.addEventListener('pointercancel', stopDraw);
+
+      return {
+        resize,
+        redraw,
+        setPen(nextColor) {
+          tool = 'pen';
+          color = nextColor;
+        },
+        setEraser() {
+          tool = 'eraser';
+        },
+        setTouchDraw(flag) {
+          allowTouchDraw = Boolean(flag);
+          canvasEl.classList.toggle('touch-draw-active', allowTouchDraw);
+          return allowTouchDraw;
+        },
+        isTouchDrawEnabled() {
+          return allowTouchDraw;
+        },
+        undo() {
+          const idx = getQIdx();
+          const list = [...getStrokeListForQuestion(idx)];
+          list.pop();
+          scheduleStrokePersist(idx, list);
+          redraw();
+        },
+        clear() {
+          const idx = getQIdx();
+          scheduleStrokePersist(idx, []);
+          redraw();
+        }
+      };
+    }
+
+    function bindCanvasToolbar({ ctrl, penBtns, eraserBtn, undoBtn, clearBtn }) {
+      penBtns.forEach((btn) => {
+        btn.onclick = () => {
+          ctrl.setPen(btn.dataset.pen);
+          if (eraserBtn) eraserBtn.classList.remove('bg-slate-200', 'font-bold');
+          penBtns.forEach((b) => b.classList.remove('ring-2', 'ring-blue-500'));
+          btn.classList.add('ring-2', 'ring-blue-500');
+        };
+      });
+      if (eraserBtn) {
+        eraserBtn.onclick = () => {
+          ctrl.setEraser();
+          eraserBtn.classList.add('bg-slate-200', 'font-bold');
+        };
+      }
+      if (undoBtn) undoBtn.onclick = () => ctrl.undo();
+      if (clearBtn) clearBtn.onclick = () => ctrl.clear();
+    }
+
+    function initConstructedCanvasCard(idx) {
+      const canvasEl = document.getElementById(`scratch-canvas-${idx}`);
+      if (!canvasEl) return;
+      const ctrl = createLowLatencyCanvasController({
+        canvasEl,
+        emptyHintEl: document.getElementById(`canvas-empty-hint-${idx}`),
+        getQIdx: () => idx,
+        initialTouchDraw: false
+      });
+      canvasControllers[idx] = ctrl;
+      ctrl.resize();
+
+      bindCanvasToolbar({
+        ctrl,
+        penBtns: [...document.querySelectorAll(`.pen-btn-${idx}`)],
+        eraserBtn: document.getElementById(`btn-eraser-${idx}`),
+        undoBtn: document.getElementById(`btn-undo-${idx}`),
+        clearBtn: document.getElementById(`btn-clear-${idx}`)
+      });
+
+      const touchBtn = document.getElementById(`btn-touch-draw-${idx}`);
+      if (touchBtn) {
+        touchBtn.onclick = () => {
+          const on = ctrl.setTouchDraw(!ctrl.isTouchDrawEnabled());
+          touchBtn.innerText = on ? '✍ เขียนด้วยนิ้ว: เปิด' : '✍ เขียนด้วยนิ้ว: ปิด';
+          touchBtn.className = on
+            ? 'px-2.5 py-1 text-xs rounded border border-amber-400 bg-amber-100 text-amber-900 font-bold'
+            : 'px-2.5 py-1 text-xs rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold';
+        };
+      }
+
+      const expandBtn = document.getElementById(`btn-expand-${idx}`);
+      if (expandBtn) {
+        expandBtn.onclick = () => {
+          const sec = document.getElementById(`canvas-section-${idx}`);
+          const stage = document.getElementById(`canvas-stage-${idx}`);
+          const expanded = sec.classList.toggle('fixed');
+          if (expanded) {
+            sec.classList.add('inset-0', 'z-40', 'rounded-none');
+            if (stage) {
+              stage.classList.remove('h-[340px]', 'sm:h-[400px]');
+              stage.classList.add('flex-1');
+            }
+            expandBtn.innerText = '✕ ย่อ';
+            expandBtn.classList.replace('bg-indigo-50', 'bg-rose-50');
+            expandBtn.classList.replace('text-indigo-700', 'text-rose-700');
+          } else {
+            sec.classList.remove('inset-0', 'z-40', 'rounded-none');
+            if (stage) {
+              stage.classList.remove('flex-1');
+              stage.classList.add('h-[340px]', 'sm:h-[400px]');
+            }
+            expandBtn.innerText = '⛶ ขยาย';
+            expandBtn.classList.replace('bg-rose-50', 'bg-indigo-50');
+            expandBtn.classList.replace('text-rose-700', 'text-indigo-700');
+          }
+          ctrl.resize();
+        };
+      }
+    }
+
+    let resizeCanvasTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeCanvasTimer);
+      resizeCanvasTimer = setTimeout(() => {
+        Object.values(canvasControllers).forEach((c) => c.resize());
+        if (modalCanvasCtrl && !document.getElementById('scratchpad-modal').classList.contains('hidden')) {
+          modalCanvasCtrl.resize();
+        }
+      }, 150);
+    });
+
+    function initScratchpadModal() {
+      const qSel = document.getElementById('scratchpad-q-select');
+      if (qSel) {
+        qSel.innerHTML = '';
+        currentExamSet.questions.forEach((q, i) => {
+          const opt = document.createElement('option');
+          opt.value = String(i);
+          opt.innerText = `ข้อ ${i + 1} (${q.type === 'mcq' ? 'ปรนัย' : 'อัตนัย'})`;
+          qSel.appendChild(opt);
+        });
+        qSel.onchange = () => {
+          modalScratchQIdx = Number(qSel.value) || 0;
+          if (modalCanvasCtrl) modalCanvasCtrl.redraw();
+        };
+      }
+
+      if (!modalCanvasCtrl) {
+        modalCanvasCtrl = createLowLatencyCanvasController({
+          canvasEl: document.getElementById('modal-scratch-canvas'),
+          emptyHintEl: document.getElementById('modal-canvas-empty-hint'),
+          getQIdx: () => modalScratchQIdx,
+          initialTouchDraw: true
+        });
+        bindCanvasToolbar({
+          ctrl: modalCanvasCtrl,
+          penBtns: [...document.querySelectorAll('.modal-pen-btn')],
+          eraserBtn: document.getElementById('btn-modal-eraser'),
+          undoBtn: document.getElementById('btn-modal-undo'),
+          clearBtn: document.getElementById('btn-modal-clear')
+        });
+        document.getElementById('btn-open-scratchpad-modal').onclick = () => {
+          const cur = (engine && engine.getState().currentQIndex) || 0;
+          openScratchpadModal(cur);
+        };
+        document.getElementById('btn-close-scratchpad-modal').onclick = () => {
+          document.getElementById('scratchpad-modal').classList.add('hidden');
+          if (canvasControllers[modalScratchQIdx]) {
+            canvasControllers[modalScratchQIdx].redraw();
+          }
+        };
+      }
+    }
+
+    function openScratchpadModal(qIdx = 0) {
+      modalScratchQIdx = qIdx;
+      const qSel = document.getElementById('scratchpad-q-select');
+      if (qSel) qSel.value = String(qIdx);
+      document.getElementById('scratchpad-modal').classList.remove('hidden');
+      if (modalCanvasCtrl) {
+        modalCanvasCtrl.resize();
+      }
     }
 
     function renderStrokesToDataUrl(strokes) {
@@ -1455,23 +1779,16 @@
       const offCtx = offscreen.getContext('2d');
       offCtx.lineCap = 'round';
       offCtx.lineJoin = 'round';
-      strokes.forEach((strk) => {
-        if (!strk.points || !strk.points.length) return;
-        for (let i = 1; i < strk.points.length; i++) {
-          drawSegment(strk, strk.points[i - 1], strk.points[i], offCtx);
-        }
-      });
+      strokes.forEach((strk) => drawStrokePath(strk, offCtx));
       return offscreen.toDataURL('image/png');
     }
 
     function renderAllStrokePngs(st) {
-      const examVisible = !document.getElementById('exam-screen').classList.contains('hidden');
-      if (examVisible && canvas) {
-        captureCanvasPng(st.currentQIndex);
-      }
+      flushPendingStrokePersists();
+      const latestSt = engine ? engine.getState() : st;
       const allPngs = { ...renderedPngCache };
-      for (const qIdx in st.strokeHistory) {
-        const strokes = st.strokeHistory[qIdx] || [];
+      for (const qIdx in latestSt.strokeHistory) {
+        const strokes = latestSt.strokeHistory[qIdx] || [];
         if (strokes.length > 0 && !allPngs[qIdx]) {
           allPngs[qIdx] = renderStrokesToDataUrl(strokes);
         }
@@ -1479,23 +1796,14 @@
       return allPngs;
     }
 
-    function captureCanvasPng(idx) {
-      if (!canvas) return;
-      const strokes = engine.getState().strokeHistory[idx] || [];
-      if (strokes.length > 0) {
-        renderedPngCache[idx] = renderStrokesToDataUrl(strokes);
-      } else {
-        delete renderedPngCache[idx];
-      }
-    }
-
     // Submission Flow via Custom In-DOM Modal
     const confirmModal = document.getElementById('confirm-submit-modal');
     const btnSubmitExam = document.getElementById('btn-submit-exam');
+    const btnSubmitExamBottom = document.getElementById('btn-submit-exam-bottom');
     const btnCancelModal = document.getElementById('btn-cancel-submit-modal');
     const btnConfirmModal = document.getElementById('btn-confirm-submit-modal');
 
-    btnSubmitExam.onclick = () => {
+    function openConfirmSubmitModal() {
       const st = engine.getState();
       let answeredCount = 0;
       currentExamSet.questions.forEach((_, i) => {
@@ -1510,7 +1818,10 @@
       document.getElementById('confirm-modal-status').innerText = `ตอบแล้ว ${answeredCount} จากทั้งหมด ${totalCount} ข้อ`;
       document.getElementById('confirm-modal-warning').classList.toggle('hidden', unanswered === 0);
       confirmModal.classList.remove('hidden');
-    };
+    }
+
+    btnSubmitExam.onclick = openConfirmSubmitModal;
+    if (btnSubmitExamBottom) btnSubmitExamBottom.onclick = openConfirmSubmitModal;
 
     btnCancelModal.onclick = () => {
       confirmModal.classList.add('hidden');
@@ -1528,14 +1839,17 @@
       clearInterval(guardInterval);
       clearInterval(watermarkInterval);
       clearInterval(sessionCheckInterval);
+      flushPendingStrokePersists();
       focusGuard.reset();
       viewportGuard.reset();
       applyPrivacyBlur(false);
       if (engine) engine.clearSavedSession();
       pendingSubmitPngs = null;
       renderedPngCache = {};
-      const sec = document.getElementById('scratch-section');
-      if (sec) sec.classList.remove('fixed', 'inset-0', 'z-40', 'h-screen');
+      pendingStrokeCache = {};
+      canvasControllers = {};
+      document.getElementById('scratchpad-modal').classList.add('hidden');
+      document.getElementById('questions-stream').innerHTML = '';
       document.getElementById('result-screen').classList.add('hidden');
       document.getElementById('login-screen').classList.remove('hidden');
       showLoginStep1(true);
@@ -1623,6 +1937,7 @@
         }
 
         document.getElementById('exam-screen').classList.add('hidden');
+        document.getElementById('scratchpad-modal').classList.add('hidden');
         document.getElementById('watermark-layer').classList.add('hidden');
         document.getElementById('lockout-modal').classList.add('hidden');
         document.getElementById('result-screen').classList.remove('hidden');
