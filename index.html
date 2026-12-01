@@ -316,6 +316,7 @@
           <button type="button" data-pen="#2563eb" class="modal-pen-btn w-6 h-6 rounded-full bg-blue-600 border-2 border-white"></button>
           <button type="button" data-pen="#dc2626" class="modal-pen-btn w-6 h-6 rounded-full bg-red-600 border-2 border-white"></button>
           <button type="button" id="btn-modal-eraser" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
+          <button type="button" id="btn-modal-touch-draw" class="px-2.5 py-1 text-xs rounded border border-indigo-300 bg-indigo-50 text-indigo-800 font-bold" title="เปิดหรือปิดการวาดด้วยนิ้ว (ปิด = เฉพาะปากกา/กันวางมือ)">✍ วาดด้วยนิ้ว: ปิด</button>
         </div>
         <div class="flex items-center gap-1.5">
           <button type="button" id="btn-modal-undo" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
@@ -328,8 +329,8 @@
       <!-- Zero-Lag Drawing Surface -->
       <div class="flex-1 relative bg-white cursor-crosshair">
         <canvas id="modal-scratch-canvas" class="scratch-canvas-el touch-draw-active absolute inset-0 w-full h-full"></canvas>
-        <div id="modal-canvas-empty-hint" class="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-300 text-xs px-4 text-center">
-          ใช้ปากกาสไตลัส นิ้ว หรือเมาส์เขียนแสดงวิธีทำที่นี่ได้เลย (บันทึกแยกตามข้ออัตโนมัติ)
+        <div id="modal-canvas-empty-hint" class="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-400 text-xs px-4 text-center">
+          โหมดเฉพาะปากกา (กันวางมือ) • ใช้ปากกาสไตลัส/Apple Pencil/เมาส์เขียนได้ทันที (ไม่มีปากกา กดปุ่ม "✍ วาดด้วยนิ้ว" ด้านบน)
         </div>
       </div>
       <!-- Synced Final Answer Bar (shown for Constructed Questions) -->
@@ -1464,11 +1465,9 @@
       let cachedHeight = 0;
       let lastPt = null;
 
-      canvasEl.classList.toggle('touch-draw-active', allowTouchDraw);
-
-      // Block Safari/iOS touch gesture recognizer wait so pointermove fires immediately without lag
+      // Block Safari/iOS touch gesture recognizer wait so pointermove fires immediately and palm rests don't pan modal
       canvasEl.addEventListener('touchstart', (e) => {
-        if (allowTouchDraw && isActivePhase()) {
+        if (isActivePhase()) {
           e.preventDefault();
         }
       }, { passive: false });
@@ -1594,7 +1593,6 @@
         },
         setTouchDraw(flag) {
           allowTouchDraw = Boolean(flag);
-          canvasEl.classList.toggle('touch-draw-active', allowTouchDraw);
           return allowTouchDraw;
         },
         isTouchDrawEnabled() {
@@ -1729,13 +1727,32 @@
         };
       }
 
+      const TOUCH_DRAW_PREF_KEY = 'lockdown_exam_touch_draw_pref';
+      const syncTouchDrawButton = (enabled) => {
+        const touchBtn = document.getElementById('btn-modal-touch-draw');
+        const hintEl = document.getElementById('modal-canvas-empty-hint');
+        if (touchBtn) {
+          touchBtn.innerText = enabled ? '✍ วาดด้วยนิ้ว: เปิด' : '✍ วาดด้วยนิ้ว: ปิด (กันวางมือ)';
+          touchBtn.className = enabled
+            ? 'px-2.5 py-1 text-xs rounded border border-amber-400 bg-amber-100 text-amber-900 font-bold'
+            : 'px-2.5 py-1 text-xs rounded border border-indigo-300 bg-indigo-50 text-indigo-800 font-bold';
+        }
+        if (hintEl) {
+          hintEl.innerText = enabled
+            ? 'โหมดวาดด้วยนิ้ว: เปิด • ใช้ปากกาสไตลัส นิ้ว หรือเมาส์เขียนที่นี่ได้เลย (บันทึกแยกตามข้ออัตโนมัติ)'
+            : 'โหมดเฉพาะปากกา (กันวางมือ) • ใช้ปากกาสไตลัส/Apple Pencil/เมาส์เขียนได้ทันที (ไม่มีปากกา กดปุ่ม "✍ วาดด้วยนิ้ว" ด้านบน)';
+        }
+      };
+
       if (!modalCanvasCtrl) {
+        const savedTouchPref = localStorage.getItem(TOUCH_DRAW_PREF_KEY) === '1';
         modalCanvasCtrl = createLowLatencyCanvasController({
           canvasEl: document.getElementById('modal-scratch-canvas'),
           emptyHintEl: document.getElementById('modal-canvas-empty-hint'),
           getQIdx: () => modalScratchQIdx,
-          initialTouchDraw: true
+          initialTouchDraw: savedTouchPref
         });
+        syncTouchDrawButton(savedTouchPref);
         bindCanvasToolbar({
           ctrl: modalCanvasCtrl,
           penBtns: [...document.querySelectorAll('.modal-pen-btn')],
@@ -1743,6 +1760,15 @@
           undoBtn: document.getElementById('btn-modal-undo'),
           clearBtn: document.getElementById('btn-modal-clear')
         });
+
+        const touchDrawBtn = document.getElementById('btn-modal-touch-draw');
+        if (touchDrawBtn) {
+          touchDrawBtn.onclick = () => {
+            const next = modalCanvasCtrl.setTouchDraw(!modalCanvasCtrl.isTouchDrawEnabled());
+            try { localStorage.setItem(TOUCH_DRAW_PREF_KEY, next ? '1' : '0'); } catch {}
+            syncTouchDrawButton(next);
+          };
+        }
 
         const togglePromptBtn = document.getElementById('btn-toggle-modal-prompt');
         if (togglePromptBtn) {
