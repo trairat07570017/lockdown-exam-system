@@ -411,16 +411,6 @@
       window.location.replace(window.location.pathname);
     }
     const kickedMsg = urlParams.get('kicked');
-    if (kickedMsg) {
-      const errBoxBoot = document.getElementById('login-error');
-      if (errBoxBoot) {
-        errBoxBoot.innerText = '⚠️ ' + kickedMsg;
-        errBoxBoot.classList.remove('hidden');
-      }
-      if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, '', window.location.pathname);
-      }
-    }
     const selectEl = document.getElementById('select-exam-set');
     let catalogMap = { ...EXAM_SETS };
     let currentExamSet = Object.values(EXAM_SETS)[0] || { id: '', title: '', subject: '', durationSeconds: 3000, questions: [] };
@@ -437,6 +427,8 @@
     let renderedPngCache = {};
     let pendingSubmitPngs = null;
     let isSubmitting = false;
+    let isForceRedirecting = false;
+    let watermarkTick = 0;
     let securityAttached = false;
     const isIPad = detectIPadDevice({
       userAgent: navigator.userAgent,
@@ -483,6 +475,12 @@
           currentExamSet = st.examSet;
         }
         if (st.phase === 'ACTIVE' || st.phase === 'LOCKED') {
+          if (!currentExamSet || !Array.isArray(currentExamSet.questions) || currentExamSet.questions.length === 0) {
+            engine.clearSavedSession();
+            pendingSubmitPngs = null;
+            renderedPngCache = {};
+            return false;
+          }
           enterExamUI(st);
           if (st.phase === 'LOCKED') {
             showLockoutModal(st);
@@ -610,13 +608,6 @@
       }
     });
 
-    // Boot: first try restoring any saved active/locked session offline-first
-    const savedActiveExamId = findSavedActiveExamId();
-    const restoredOnBoot = savedActiveExamId ? await initEngine(savedActiveExamId) : false;
-    if (!restoredOnBoot) {
-      showLoginStep1(false);
-    }
-
     selectEl.addEventListener('change', async () => {
       await initEngine(selectEl.value);
     });
@@ -709,7 +700,6 @@
       }
     });
 
-    let isForceRedirecting = false;
     function performForceLogoutRedirect(reasonMsg) {
       if (isForceRedirecting) return;
       isForceRedirecting = true;
@@ -848,7 +838,6 @@
       }
     }
 
-    let watermarkTick = 0;
     function updateWatermarkCells(student) {
       const layer = document.getElementById('watermark-layer');
       if (!layer || layer.classList.contains('hidden')) return;
@@ -1514,6 +1503,23 @@
       } finally {
         isSubmitting = false;
         if (retryBtn) retryBtn.disabled = false;
+      }
+    }
+
+    // Boot: run after all declarations/listeners are initialized to prevent TDZ errors
+    const savedActiveExamId = findSavedActiveExamId();
+    const restoredOnBoot = savedActiveExamId ? await initEngine(savedActiveExamId) : false;
+    if (!restoredOnBoot) {
+      showLoginStep1(false);
+      if (kickedMsg) {
+        const errBoxBoot = document.getElementById('login-error');
+        if (errBoxBoot) {
+          errBoxBoot.innerText = '⚠️ ' + kickedMsg;
+          errBoxBoot.classList.remove('hidden');
+        }
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
       }
     }
   </script>
