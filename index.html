@@ -353,8 +353,13 @@
 
       <div id="work-previews" class="grid grid-cols-2 sm:grid-cols-5 gap-3 max-h-48 overflow-y-auto p-2 border border-slate-200 rounded-xl bg-slate-50 mb-6"></div>
 
-      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center text-xs text-slate-500">
-        🔒 ส่งข้อสอบเสร็จสมบูรณ์แล้ว กรุณารอฟังคำชี้แจงจากครูผู้คุมสอบ (เฉพาะครูเท่านั้นที่สามารถสั่งล็อกเอาต์หรือเปิดสอบรอบใหม่ได้)
+      <div id="result-done-actions" class="hidden space-y-3">
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center text-xs text-slate-500">
+          🔒 ส่งข้อสอบเสร็จสมบูรณ์แล้ว รหัสประจำตัวนี้ถูกล็อกไม่ให้เข้าสอบซ้ำบนระบบ (เฉพาะครูเท่านั้นที่สามารถรีเซ็ตให้สอบใหม่ได้)
+        </div>
+        <button type="button" id="btn-back-to-login" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow text-sm transition">
+          ← กลับหน้าเข้าสู่ระบบ (สำหรับผู้เข้าสอบคนถัดไป)
+        </button>
       </div>
     </div>
   </div>
@@ -437,9 +442,10 @@
           return true;
         }
         if (st.phase === 'SUBMITTED') {
-          const restoredPngs = renderAllStrokePngs(st);
-          renderResultScreen(st, restoredPngs, st.submissionReceipt || { ok: true, message: 'ส่งข้อสอบเรียบร้อยแล้ว' });
-          return true;
+          engine.clearSavedSession();
+          pendingSubmitPngs = null;
+          renderedPngCache = {};
+          return false;
         }
       }
       return false;
@@ -1174,6 +1180,27 @@
 
     document.getElementById('btn-retry-submit').onclick = () => performSubmit();
 
+    function resetToLoginScreen() {
+      clearInterval(timerInterval);
+      clearInterval(guardInterval);
+      clearInterval(watermarkInterval);
+      clearInterval(sessionCheckInterval);
+      applyPrivacyBlur(false);
+      if (engine) engine.clearSavedSession();
+      pendingSubmitPngs = null;
+      renderedPngCache = {};
+      const sec = document.getElementById('scratch-section');
+      if (sec) sec.classList.remove('fixed', 'inset-0', 'z-40', 'h-screen');
+      document.getElementById('input-std-id').value = '';
+      document.getElementById('input-std-pass').value = '';
+      document.getElementById('input-exam-pin').value = '';
+      document.getElementById('login-error').classList.add('hidden');
+      document.getElementById('result-screen').classList.add('hidden');
+      document.getElementById('login-screen').classList.remove('hidden');
+    }
+
+    document.getElementById('btn-back-to-login').onclick = () => resetToLoginScreen();
+
     function renderResultScreen(afterState, allPngs, res) {
       document.getElementById('login-screen').classList.add('hidden');
       document.getElementById('agreement-screen').classList.add('hidden');
@@ -1207,6 +1234,7 @@
 
       const retryBanner = document.getElementById('retry-banner');
       const retryMsg = document.getElementById('retry-banner-msg');
+      const doneActions = document.getElementById('result-done-actions');
 
       if (res && res.ok) {
         document.getElementById('result-title').innerText = 'ส่งข้อสอบเรียบร้อยแล้ว!';
@@ -1214,6 +1242,7 @@
         document.getElementById('result-icon').className = 'w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl font-bold';
         document.getElementById('result-icon').innerText = '✓';
         retryBanner.classList.add('hidden');
+        doneActions.classList.remove('hidden');
       } else {
         const isNetErr = Boolean(res && res.networkError);
         const allowRetry = !(res && res.code === 'SESSION_INVALIDATED');
@@ -1225,6 +1254,7 @@
           ? '⚠ ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ในขณะนี้ (ข้อมูลถูกเซฟในเครื่องอย่างปลอดภัยแล้ว)'
           : '⚠ การส่งข้อมูลยังไม่สำเร็จ (ข้อมูลคำตอบยังถูกบันทึกในเครื่องอย่างปลอดภัย) กรุณากดลองส่งอีกครั้ง';
         retryBanner.classList.toggle('hidden', !allowRetry);
+        doneActions.classList.add('hidden');
       }
     }
 
@@ -1235,6 +1265,7 @@
       clearInterval(timerInterval);
       clearInterval(guardInterval);
       clearInterval(watermarkInterval);
+      clearInterval(sessionCheckInterval);
       applyPrivacyBlur(false);
       const retryBtn = document.getElementById('btn-retry-submit');
       if (retryBtn) retryBtn.disabled = true;

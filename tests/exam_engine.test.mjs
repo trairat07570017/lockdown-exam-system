@@ -283,7 +283,7 @@ test('prevents duplicate concurrent submitExam calls and preserves SUBMITTED sta
   assert.equal(firstRes.ok, true);
   assert.equal(engine.getState().phase, 'SUBMITTED');
 
-  // Simulate F5 reload after SUBMITTED -> restores SUBMITTED phase & receipt
+  // Simulate F5 reload after SUBMITTED -> restores SUBMITTED phase & receipt, then clearSavedSession resets device cleanly
   const reloadedEngine = createExamEngine({
     examId: 'quiz_m4_1',
     durationSeconds: 3000,
@@ -294,4 +294,10 @@ test('prevents duplicate concurrent submitExam calls and preserves SUBMITTED sta
   assert.equal(reloadedEngine.getState().phase, 'SUBMITTED');
   assert.equal(reloadedEngine.getState().submissionReceipt.submissionId, 'sub_999');
   assert.equal(reloadedEngine.getState().answers[0].textValue, '42');
+
+  // When returning to login or reloading from SUBMITTED, clearSavedSession wipes local state for next examinee
+  reloadedEngine.clearSavedSession();
+  assert.equal(reloadedEngine.getState().phase, 'LOGIN');
+  assert.equal(reloadedEngine.restoreSession(), false);
+  assert.equal(storage.getItem('lockdown_exam_state_quiz_m4_1_40129'), null);
 });
