@@ -455,10 +455,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261202-2';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261202-2';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261202-2';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261202-2';
+    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261202-3';
+    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261202-3';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261202-3';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261202-3';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -876,8 +876,13 @@
         : 1;
     }
 
+    function getLayoutViewportWidth() {
+      const cw = document.documentElement ? document.documentElement.clientWidth : 0;
+      return cw > 0 ? cw : window.innerWidth;
+    }
+
     function resetViewportBaseline() {
-      viewportState.lastWidth = window.innerWidth;
+      viewportState.lastWidth = getLayoutViewportWidth();
       viewportState.lastOuterWidth = window.outerWidth || 0;
       viewportState.lastOrientation = getOrientationBucket({
         orientationType: getCurrentOrientationType(),
@@ -893,6 +898,7 @@
       const check = evaluateViewportIntegrity({
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
+        clientWidth: document.documentElement ? document.documentElement.clientWidth : 0,
         outerWidth: window.outerWidth || 0,
         availWidth: window.screen ? window.screen.availWidth : 0,
         availHeight: window.screen ? window.screen.availHeight : 0,
@@ -1359,15 +1365,19 @@
       if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
         let lastVvHeight = window.visualViewport.height;
         let lastVvWidth = window.visualViewport.width;
+        let lastVvScale = getViewportScale();
         window.visualViewport.addEventListener('resize', () => {
           if (!isActivePhase()) return;
           const nextH = window.visualViewport.height;
           const nextW = window.visualViewport.width;
-          if (Math.abs(nextW - lastVvWidth) < 20 && Math.abs(nextH - lastVvHeight) >= 40) {
+          const nextScale = getViewportScale();
+          if (Math.abs(nextScale - lastVvScale) < 0.02 && Math.abs(nextW - lastVvWidth) < 20 && Math.abs(nextH - lastVvHeight) >= 40) {
             focusGuard.notifyKeyboardViewportChange();
           }
           lastVvHeight = nextH;
           lastVvWidth = nextW;
+          lastVvScale = nextScale;
+          viewportGuard.checkViewport();
         });
       }
       const softFocusOverlay = document.getElementById('soft-focus-overlay');

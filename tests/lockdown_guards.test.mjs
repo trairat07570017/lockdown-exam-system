@@ -533,3 +533,98 @@ test('createFocusGuard prevents false Proctor PIN lockout on virtual keyboard di
   assert.equal(violations.length, 2);
   assert.match(violations[1], /Window Blur/);
 });
+
+test('allows Safari/mobile manual pinch-zoom when innerWidth shrinks with viewportScale while still catching Split View', () => {
+  // 1. iPad Safari landscape pinch-zoom 1.8x: innerWidth shrinks to 655 (< 0.72 * 1180) while clientWidth stays 1180
+  const safariIpadPinch = evaluateViewportIntegrity({
+    innerWidth: 655,
+    innerHeight: 455,
+    clientWidth: 1180,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    viewportScale: 1.8,
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 1000
+  });
+  assert.equal(safariIpadPinch.violation, false);
+  assert.equal(safariIpadPinch.nextWidth, 1180);
+
+  // Un-pinch back to 1.0x
+  const safariIpadUnpinch = evaluateViewportIntegrity({
+    innerWidth: 1180,
+    innerHeight: 820,
+    clientWidth: 1180,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    viewportScale: 1.0,
+    isIPad: true,
+    lastWidth: safariIpadPinch.nextWidth,
+    lastOrientation: safariIpadPinch.nextOrientation,
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 1400
+  });
+  assert.equal(safariIpadUnpinch.violation, false);
+
+  // 2. iPad Safari pinch-zoom without clientWidth provided reconstructs layout width via viewportScale
+  const safariFallbackPinch = evaluateViewportIntegrity({
+    innerWidth: 546,
+    innerHeight: 786,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'portrait-primary',
+    viewportScale: 1.5,
+    isIPad: true,
+    lastWidth: 820,
+    lastOrientation: 'portrait',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 2000
+  });
+  assert.equal(safariFallbackPinch.violation, false);
+  assert.equal(safariFallbackPinch.nextWidth, 820);
+
+  // 3. Genuine iPad Split View (clientWidth = 585) cannot be bypassed by pinch-zooming in 1.5x
+  const splitPlusPinch = evaluateViewportIntegrity({
+    innerWidth: 390,
+    innerHeight: 546,
+    clientWidth: 585,
+    availWidth: 820,
+    availHeight: 1180,
+    orientationType: 'landscape-primary',
+    viewportScale: 1.5,
+    isIPad: true,
+    lastWidth: 1180,
+    lastOrientation: 'landscape',
+    lastDpr: 2,
+    dpr: 2,
+    nowMs: 3000
+  });
+  assert.equal(splitPlusPinch.violation, true);
+
+  // 4. Non-iPad mobile/trackpad pinch-zoom (even if outerWidth tracks innerWidth) does not false-lock
+  const mobilePinch = evaluateViewportIntegrity({
+    innerWidth: 244,
+    innerHeight: 528,
+    clientWidth: 390,
+    outerWidth: 244,
+    availWidth: 390,
+    availHeight: 844,
+    orientationType: 'portrait-primary',
+    viewportScale: 1.6,
+    isIPad: false,
+    lastWidth: 390,
+    lastOuterWidth: 390,
+    lastOrientation: 'portrait',
+    lastDpr: 3,
+    dpr: 3,
+    nowMs: 4000
+  });
+  assert.equal(mobilePinch.violation, false);
+});

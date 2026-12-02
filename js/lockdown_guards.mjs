@@ -34,6 +34,7 @@ export function getOrientationBucket({ orientationType = '', legacyOrientation =
 export function evaluateViewportIntegrity({
   innerWidth,
   innerHeight,
+  clientWidth = 0,
   outerWidth = 0,
   availWidth,
   availHeight,
@@ -50,16 +51,25 @@ export function evaluateViewportIntegrity({
   nowMs = 0
 }) {
   const hasExplicitOrientation = Boolean(orientationType) || legacyOrientation !== null;
+  const isPinchZooming = viewportScale > 1.03;
+  // Layout viewport width (clientWidth) stays at full window width during two-finger pinch-zoom,
+  // whereas Safari shrinks innerWidth proportionally to 1/viewportScale.
+  const layoutWidth = clientWidth > 0
+    ? clientWidth
+    : (isPinchZooming ? Math.round(innerWidth * viewportScale) : innerWidth);
+  const trackedWidth = clientWidth > 0
+    ? clientWidth
+    : (isPinchZooming && lastWidth > 0 && innerWidth < lastWidth ? lastWidth : innerWidth);
 
   let orientation = getOrientationBucket({
     orientationType,
     legacyOrientation,
-    innerWidth,
+    innerWidth: trackedWidth,
     innerHeight
   });
 
   // Fallback when explicit orientation API is missing and only height dropped (e.g., virtual keyboard in portrait)
-  if (!hasExplicitOrientation && isIPad && lastOrientation && lastWidth > 0 && Math.abs(innerWidth - lastWidth) < 20) {
+  if (!hasExplicitOrientation && isIPad && lastOrientation && lastWidth > 0 && Math.abs(trackedWidth - lastWidth) < 20) {
     orientation = lastOrientation;
   }
 
@@ -77,17 +87,17 @@ export function evaluateViewportIntegrity({
     const longSide = Math.max(availWidth, availHeight);
     // When virtual keyboard opens in portrait, innerHeight can drop below innerWidth,
     // so prefer explicit orientationType/legacyOrientation when available.
-    const expectedFullWidth = (hasExplicitOrientation || (lastOrientation && Math.abs(innerWidth - lastWidth) < 20))
+    const expectedFullWidth = (hasExplicitOrientation || (lastOrientation && Math.abs(trackedWidth - lastWidth) < 20))
       ? (orientation === 'portrait' ? shortSide : longSide)
-      : (Math.abs(innerWidth - longSide) <= Math.abs(innerWidth - shortSide) ? longSide : shortSide);
+      : (Math.abs(trackedWidth - longSide) <= Math.abs(trackedWidth - shortSide) ? longSide : shortSide);
 
     // Real iPad Split View sizes (1/3 ~33%, 1/2 ~50%, 2/3 ~66%) are all <= 0.68 of full screen;
-    // 0.72 catches all Split View / Stage Manager sizes while allowing Safari Aa page zoom (e.g. 115%-125%).
-    if (innerWidth < expectedFullWidth * 0.72) {
+    // 0.72 catches all Split View / Stage Manager sizes while allowing pinch-zoom & Safari Aa zoom (<=125%).
+    if (layoutWidth < expectedFullWidth * 0.72) {
       return {
         violation: true,
         reason: 'ตรวจพบการแบ่งครึ่งจอหรือหน้าต่างไม่เต็มจอ (iPad Split View / Stage Manager)',
-        nextWidth: lastWidth || innerWidth,
+        nextWidth: lastWidth || trackedWidth,
         nextOuterWidth,
         nextOrientation: orientation,
         nextDpr: dpr
@@ -97,7 +107,7 @@ export function evaluateViewportIntegrity({
     return {
       violation: false,
       reason: null,
-      nextWidth: innerWidth,
+      nextWidth: trackedWidth,
       nextOuterWidth,
       nextOrientation: orientation,
       nextDpr: dpr
@@ -125,19 +135,19 @@ export function evaluateViewportIntegrity({
   // while leaving the OS browser window width (outerWidth) intact. Only catch real window shrinking.
   if (outerWidth > 0 && lastOuterWidth > 0) {
     const isOuterFullScreen = expectedNonIPadWidth > 0 && outerWidth >= expectedNonIPadWidth * 0.85;
-    if (!orientationChanged && !inRotationGrace && !isOuterFullScreen && outerWidth < lastOuterWidth * 0.85 && (lastOuterWidth - outerWidth) >= 80) {
+    if (!orientationChanged && !inRotationGrace && !isPinchZooming && !isOuterFullScreen && outerWidth < lastOuterWidth * 0.85 && (lastOuterWidth - outerWidth) >= 80) {
       return {
         violation: true,
         reason: 'ตรวจพบความกว้างหน้าจอลดลงผิดปกติ (Split View / ย่อหน้าต่าง)',
-        nextWidth: lastWidth || innerWidth,
+        nextWidth: lastWidth || trackedWidth,
         nextOuterWidth: lastOuterWidth,
         nextOrientation: orientation,
         nextDpr: dpr
       };
     }
-  } else if (!orientationChanged && !inRotationGrace && !dprChanged && viewportScale <= 1.05 && lastWidth > 0) {
-    const isAtFullScreenWidth = expectedNonIPadWidth > 0 && innerWidth >= expectedNonIPadWidth * 0.85;
-    if (!isAtFullScreenWidth && innerWidth < lastWidth * 0.85 && (lastWidth - innerWidth) >= 80) {
+  } else if (!orientationChanged && !inRotationGrace && !dprChanged && !isPinchZooming && lastWidth > 0) {
+    const isAtFullScreenWidth = expectedNonIPadWidth > 0 && layoutWidth >= expectedNonIPadWidth * 0.85;
+    if (!isAtFullScreenWidth && layoutWidth < lastWidth * 0.85 && (lastWidth - layoutWidth) >= 80) {
       return {
         violation: true,
         reason: 'ตรวจพบความกว้างหน้าจอลดลงผิดปกติ (Split View / ย่อหน้าต่าง)',
@@ -152,7 +162,7 @@ export function evaluateViewportIntegrity({
   return {
     violation: false,
     reason: null,
-    nextWidth: innerWidth,
+    nextWidth: trackedWidth,
     nextOuterWidth,
     nextOrientation: orientation,
     nextDpr: dpr
