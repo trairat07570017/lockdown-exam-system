@@ -163,19 +163,30 @@ export function evaluateViewportIntegrity({
  * Guards against transient window.blur / focus dips caused by mobile/tablet UI controls
  * (tapping top/bottom buttons, scrolling Safari chrome, dismissing virtual keyboard)
  * while still blurring content immediately at 0ms and locking out sustained focus loss.
+ * Uses a Hybrid Soft Focus Shield during virtual keyboard transitions so OS keyboard
+ * dismissal never triggers a false Proctor PIN lockout when document.hidden is false.
  */
 export function createFocusGuard({
   graceMs = 450,
+  keyboardGraceMs = 1200,
+  keyboardContextWindowMs = 5000,
   isActive = () => true,
   isHidden = () => false,
   hasFocus = () => true,
+  isEditableActive = () => false,
   onPrivacyBlur = () => {},
+  onSoftHold = () => {},
+  onRefocusAttempt = () => {},
   onViolation = () => {},
+  now = () => Date.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id)
 } = {}) {
   let pendingTimer = null;
   let blurredByGuard = false;
+  let softHoldActive = false;
+  let editableFocused = false;
+  let keyboardContextUntil = 0;
 
   function cancelPending() {
     if (pendingTimer !== null) {
@@ -184,25 +195,82 @@ export function createFocusGuard({
     }
   }
 
+  function isInKeyboardContext() {
+    if (editableFocused || isEditableActive()) return true;
+    return keyboardContextUntil > 0 && now() <= keyboardContextUntil;
+  }
+
+  function markKeyboardContext(durationMs = keyboardContextWindowMs) {
+    const until = now() + Math.max(0, durationMs);
+    if (until > keyboardContextUntil) {
+      keyboardContextUntil = until;
+    }
+  }
+
+  function clearSoftHold() {
+    if (softHoldActive) {
+      softHoldActive = false;
+      onSoftHold(false);
+    }
+  }
+
+  function triggerHiddenViolation() {
+    cancelPending();
+    clearSoftHold();
+    onPrivacyBlur(true);
+    onViolation('สลับแท็บ หรือย่อเบราว์เซอร์ (Visibility Hidden)');
+  }
+
   function reset() {
     cancelPending();
+    editableFocused = false;
+    keyboardContextUntil = 0;
+    clearSoftHold();
     if (blurredByGuard) {
       blurredByGuard = false;
       onPrivacyBlur(false);
     }
   }
 
+  function handleEditableFocusIn() {
+    editableFocused = true;
+    markKeyboardContext();
+  }
+
+  function handleEditableFocusOut() {
+    editableFocused = false;
+    markKeyboardContext();
+    if (isActive() && !isHidden()) {
+      onRefocusAttempt();
+    }
+  }
+
+  function notifyKeyboardViewportChange() {
+    markKeyboardContext();
+    if (isActive() && !isHidden()) {
+      onRefocusAttempt();
+    }
+  }
+
   function handleWindowBlur() {
     if (!isActive()) return;
     if (isHidden()) {
-      cancelPending();
-      onPrivacyBlur(true);
-      onViolation('สลับแท็บ หรือย่อเบราว์เซอร์ (Visibility Hidden)');
+      triggerHiddenViolation();
       return;
     }
+    if (softHoldActive) return;
+
+    const kbMode = isInKeyboardContext();
+    if (kbMode) {
+      markKeyboardContext();
+      onRefocusAttempt();
+    }
+
     blurredByGuard = true;
     onPrivacyBlur(true);
     if (pendingTimer !== null) return;
+
+    const waitMs = kbMode ? Math.max(graceMs, keyboardGraceMs) : graceMs;
     pendingTimer = setTimer(() => {
       pendingTimer = null;
       if (!isActive()) {
@@ -210,23 +278,59 @@ export function createFocusGuard({
         return;
       }
       if (isHidden()) {
-        onPrivacyBlur(true);
-        onViolation('สลับแท็บ หรือย่อเบราว์เซอร์ (Visibility Hidden)');
+        triggerHiddenViolation();
         return;
       }
       if (!hasFocus()) {
+        if (kbMode || isInKeyboardContext()) {
+          onRefocusAttempt();
+          if (!hasFocus()) {
+            softHoldActive = true;
+            onPrivacyBlur(true);
+            onSoftHold(true);
+            return;
+          }
+          clearSoftHold();
+          blurredByGuard = false;
+          onPrivacyBlur(false);
+          return;
+        }
+        clearSoftHold();
         onPrivacyBlur(true);
         onViolation('หน้าต่างหลุดโฟกัส / แตะแอปอื่นหรือ Slide Over (Window Blur)');
         return;
       }
+      clearSoftHold();
       blurredByGuard = false;
       onPrivacyBlur(false);
-    }, graceMs);
+    }, waitMs);
   }
 
   function handleWindowFocus() {
     cancelPending();
-    if (blurredByGuard && (!isActive() || (!isHidden() && hasFocus()))) {
+    if (!isActive() || (!isHidden() && hasFocus())) {
+      clearSoftHold();
+      if (blurredByGuard) {
+        blurredByGuard = false;
+        onPrivacyBlur(false);
+      }
+    }
+  }
+
+  function handleUserResume() {
+    if (!isActive()) {
+      reset();
+      return;
+    }
+    if (isHidden()) {
+      triggerHiddenViolation();
+      return;
+    }
+    cancelPending();
+    clearSoftHold();
+    markKeyboardContext(1500);
+    onRefocusAttempt();
+    if (blurredByGuard) {
       blurredByGuard = false;
       onPrivacyBlur(false);
     }
@@ -238,9 +342,13 @@ export function createFocusGuard({
       return;
     }
     if (isHidden()) {
-      cancelPending();
-      onPrivacyBlur(true);
-      onViolation('สลับแท็บ หรือย่อเบราว์เซอร์ (Visibility Hidden)');
+      triggerHiddenViolation();
+      return;
+    }
+    if (softHoldActive) {
+      if (hasFocus()) {
+        handleWindowFocus();
+      }
       return;
     }
     if (!hasFocus()) {
@@ -253,6 +361,10 @@ export function createFocusGuard({
   return {
     handleWindowBlur,
     handleWindowFocus,
+    handleEditableFocusIn,
+    handleEditableFocusOut,
+    notifyKeyboardViewportChange,
+    handleUserResume,
     checkHeartbeat,
     reset
   };

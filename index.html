@@ -337,10 +337,27 @@
       <div id="modal-answer-bar" class="hidden bg-slate-50 border-t border-slate-200 px-3 sm:px-4 py-2.5 space-y-1.5">
         <div class="flex items-center justify-between flex-wrap gap-1">
           <label class="text-[11px] font-bold text-slate-600 uppercase">คำตอบสุดท้ายของข้อนี้:</label>
-          <div class="flex flex-wrap gap-1" id="modal-sym-bar"></div>
+          <div class="flex items-center flex-wrap gap-1">
+            <div class="flex flex-wrap gap-1" id="modal-sym-bar"></div>
+            <button type="button" id="btn-modal-hide-keyboard" class="px-2 py-0.5 text-[11px] bg-slate-200 hover:bg-slate-300 text-slate-700 rounded font-semibold">✓ ซ่อนคีย์บอร์ด</button>
+          </div>
         </div>
-        <input type="text" id="modal-answer-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="กรอกคำตอบสุดท้าย..." class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm bg-white">
+        <input type="text" id="modal-answer-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="กรอกคำตอบสุดท้าย..." class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none text-base bg-white">
       </div>
+    </div>
+  </div>
+
+  <!-- 3.2 SOFT FOCUS RECOVERY OVERLAY (Non-punitive shield after virtual keyboard dismissal) -->
+  <div id="soft-focus-overlay" class="hidden fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[45] flex items-center justify-center p-4 cursor-pointer select-none">
+    <div class="bg-white rounded-2xl shadow-2xl border-2 border-indigo-400 max-w-sm w-full p-6 text-center space-y-3">
+      <div class="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mx-auto text-2xl">👆</div>
+      <h3 class="text-lg font-bold text-slate-800">แตะหน้าจอ 1 ครั้งเพื่อทำข้อสอบต่อ</h3>
+      <p class="text-xs text-slate-500 leading-relaxed">
+        ระบบซ่อนเนื้อหาชั่วคราวหลังปิดคีย์บอร์ดเพื่อความปลอดภัย (ไม่ถือเป็นการหลุดจอและไม่หักสิทธิ์)
+      </p>
+      <button type="button" id="btn-soft-focus-resume" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-sm shadow">
+        ทำข้อสอบต่อ
+      </button>
     </div>
   </div>
 
@@ -438,10 +455,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261201-6';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261201-6';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-6';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261201-6';
+    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261202-2';
+    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261202-2';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261202-2';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261202-2';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -1106,7 +1123,10 @@
             <div>
               <div class="flex items-center justify-between flex-wrap gap-2 mb-1.5">
                 <label class="text-xs font-bold text-slate-600 uppercase">คำตอบสุดท้าย (Final Answer):</label>
-                <div class="flex flex-wrap gap-1" id="sym-bar-${idx}"></div>
+                <div class="flex items-center flex-wrap gap-1">
+                  <div class="flex flex-wrap gap-1" id="sym-bar-${idx}"></div>
+                  <button type="button" id="btn-hide-kb-${idx}" class="px-2 py-0.5 text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 rounded font-semibold">✓ ซ่อนคีย์บอร์ด</button>
+                </div>
               </div>
               <input type="text" id="answer-input-${idx}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                 placeholder="${(q.answerHint || 'กรอกคำตอบสุดท้าย...').replace(/"/g, '&quot;')}"
@@ -1155,6 +1175,14 @@
           const openConBtn = ansBox.querySelector(`#btn-open-con-canvas-${idx}`);
           if (openConBtn) {
             openConBtn.onclick = () => openScratchpadModal(idx);
+          }
+
+          const hideKbBtn = ansBox.querySelector(`#btn-hide-kb-${idx}`);
+          if (hideKbBtn) {
+            hideKbBtn.onclick = () => {
+              inp.blur();
+              focusGuard.handleEditableFocusOut();
+            };
           }
         }
 
@@ -1216,12 +1244,32 @@
       }
     }
 
+    function isEditableElement(el) {
+      if (!el || !el.tagName) return false;
+      const tag = el.tagName.toUpperCase();
+      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true;
+    }
+
+    function toggleSoftFocusOverlay(show) {
+      const overlay = document.getElementById('soft-focus-overlay');
+      if (overlay) {
+        overlay.classList.toggle('hidden', !show);
+      }
+    }
+
     const focusGuard = createFocusGuard({
       graceMs: 650,
+      keyboardGraceMs: 1200,
+      keyboardContextWindowMs: 5000,
       isActive: () => isActivePhase(),
       isHidden: () => document.hidden,
       hasFocus: () => (typeof document.hasFocus === 'function' ? document.hasFocus() : true),
+      isEditableActive: () => isEditableElement(document.activeElement),
       onPrivacyBlur: (enabled) => setGuardBlur('focus', enabled),
+      onSoftHold: (enabled) => toggleSoftFocusOverlay(enabled),
+      onRefocusAttempt: () => {
+        try { window.focus(); } catch {}
+      },
       onViolation: (reason) => triggerViolation(reason)
     });
 
@@ -1296,8 +1344,40 @@
         }
       });
 
-      // 3. Application Focus Loss (Alt-Tab, iPad Slide Over ChatGPT/AI) with 650ms grace debounce
-      // Blurs content immediately at 0ms while avoiding false lockouts on rotation or transient tap/scroll focus dips.
+      // 3. Application Focus Loss (Alt-Tab, iPad Slide Over ChatGPT/AI) with keyboard-safe Hybrid Soft Focus Shield
+      // Blurs content immediately at 0ms while protecting virtual keyboard open/dismiss from false Proctor PIN lockouts.
+      document.addEventListener('focusin', (e) => {
+        if (isActivePhase() && isEditableElement(e.target)) {
+          focusGuard.handleEditableFocusIn();
+        }
+      });
+      document.addEventListener('focusout', (e) => {
+        if (isActivePhase() && isEditableElement(e.target)) {
+          focusGuard.handleEditableFocusOut();
+        }
+      });
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        let lastVvHeight = window.visualViewport.height;
+        let lastVvWidth = window.visualViewport.width;
+        window.visualViewport.addEventListener('resize', () => {
+          if (!isActivePhase()) return;
+          const nextH = window.visualViewport.height;
+          const nextW = window.visualViewport.width;
+          if (Math.abs(nextW - lastVvWidth) < 20 && Math.abs(nextH - lastVvHeight) >= 40) {
+            focusGuard.notifyKeyboardViewportChange();
+          }
+          lastVvHeight = nextH;
+          lastVvWidth = nextW;
+        });
+      }
+      const softFocusOverlay = document.getElementById('soft-focus-overlay');
+      if (softFocusOverlay) {
+        softFocusOverlay.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          focusGuard.handleUserResume();
+        });
+      }
       window.addEventListener('blur', () => focusGuard.handleWindowBlur());
       window.addEventListener('focus', () => focusGuard.handleWindowFocus());
 
@@ -1797,6 +1877,13 @@
             modalSymBar.appendChild(sb);
           });
           modalInp.addEventListener('input', () => syncModalAnswerToCard(modalInp.value));
+          const modalHideKbBtn = document.getElementById('btn-modal-hide-keyboard');
+          if (modalHideKbBtn) {
+            modalHideKbBtn.onclick = () => {
+              modalInp.blur();
+              focusGuard.handleEditableFocusOut();
+            };
+          }
         }
 
         document.getElementById('btn-open-scratchpad-modal').onclick = () => {

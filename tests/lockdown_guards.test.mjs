@@ -434,3 +434,102 @@ test('createViewportGuard tolerates rotation animation glitches via settleMs whi
   assert.equal(violations.length, 1);
   assert.match(violations[0], /Split View/);
 });
+
+test('createFocusGuard prevents false Proctor PIN lockout on virtual keyboard dismiss via Hybrid Soft Focus Shield', () => {
+  let active = true;
+  let hidden = false;
+  let focused = true;
+  let currentTime = 1000;
+  let refocusAttempts = 0;
+  const blurStates = [];
+  const softHoldStates = [];
+  const violations = [];
+  let timerId = 0;
+  const timers = new Map();
+
+  const guard = createFocusGuard({
+    graceMs: 650,
+    keyboardGraceMs: 1200,
+    keyboardContextWindowMs: 5000,
+    isActive: () => active,
+    isHidden: () => hidden,
+    hasFocus: () => focused,
+    onPrivacyBlur: (v) => blurStates.push(v),
+    onSoftHold: (v) => softHoldStates.push(v),
+    onRefocusAttempt: () => { refocusAttempts += 1; },
+    onViolation: (r) => violations.push(r),
+    now: () => currentTime,
+    setTimer: (fn, ms) => {
+      const id = ++timerId;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimer: (id) => timers.delete(id)
+  });
+
+  // 1. Student focuses input and dismisses OS virtual keyboard -> hasFocus() stays false until tap
+  guard.handleEditableFocusIn();
+  currentTime = 2000;
+  focused = false;
+  guard.handleEditableFocusOut();
+  guard.notifyKeyboardViewportChange();
+  guard.checkHeartbeat();
+
+  // Should schedule keyboardGraceMs (1200ms) instead of strict 650ms
+  assert.equal(timers.size, 1);
+  const [entry] = [...timers.values()];
+  assert.equal(entry.ms, 1200);
+  assert.ok(refocusAttempts >= 1);
+
+  // Grace timer fires while still !focused and !hidden -> activates Soft Focus Shield (NO violation!)
+  currentTime = 3200;
+  timers.clear();
+  entry.fn();
+  assert.equal(violations.length, 0);
+  assert.deepEqual(softHoldStates, [true]);
+  assert.equal(blurStates[blurStates.length - 1], true);
+
+  // Subsequent heartbeats while in soft hold must NOT trigger lockout
+  currentTime = 3700;
+  guard.checkHeartbeat();
+  assert.equal(violations.length, 0);
+
+  // Student taps screen to resume -> clears soft hold and privacy blur cleanly
+  focused = true;
+  guard.handleUserResume();
+  assert.deepEqual(softHoldStates, [true, false]);
+  assert.equal(blurStates[blurStates.length - 1], false);
+  assert.equal(violations.length, 0);
+
+  // 2. Genuine tab switch (hidden = true) during soft hold STILL locks immediately
+  currentTime = 4000;
+  guard.handleEditableFocusIn();
+  focused = false;
+  guard.handleEditableFocusOut();
+  guard.checkHeartbeat();
+  const [holdEntry] = [...timers.values()];
+  timers.clear();
+  currentTime = 5200;
+  holdEntry.fn();
+  assert.equal(softHoldStates[softHoldStates.length - 1], true);
+
+  hidden = true;
+  guard.checkHeartbeat();
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /Visibility Hidden/);
+  assert.equal(softHoldStates[softHoldStates.length - 1], false);
+
+  // 3. Focus loss outside keyboard context still enforces strict graceMs lockout
+  hidden = false;
+  focused = true;
+  guard.reset();
+  currentTime = 20000;
+  focused = false;
+  guard.handleWindowBlur();
+  const [strictEntry] = [...timers.values()];
+  assert.equal(strictEntry.ms, 650);
+  timers.clear();
+  strictEntry.fn();
+  assert.equal(violations.length, 2);
+  assert.match(violations[1], /Window Blur/);
+});
