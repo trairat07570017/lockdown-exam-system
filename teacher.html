@@ -53,6 +53,12 @@
         <select id="filter-exam-set" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-medium">
           <option value="">ทุกชุดข้อสอบ</option>
         </select>
+        <select id="filter-classroom" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-medium">
+          <option value="ALL">ทุกห้องเรียน</option>
+        </select>
+        <button id="btn-export-csv" class="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-sm">
+          <span>📥</span> นำออก CSV
+        </button>
         <button id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรชข้อมูล</button>
         <button id="btn-open-exam-manager" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-sm">
           <span>➕</span> เพิ่ม / จัดการชุดข้อสอบ
@@ -355,10 +361,21 @@
   </div>
 
   <script type="module">
-    import { sha256Hex } from './js/exam_engine.mjs?v=20261201-6';
-    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261201-6';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261201-6';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261201-6';
+    import { sha256Hex } from './js/exam_engine.mjs?v=20261202-1';
+    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261202-1';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261202-1';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261202-1';
+    import {
+      parseClassroomAndNumber,
+      compareNaturalText,
+      sortSubmissionsByStudentNumber,
+      sortRosterByStudentNumber,
+      extractDistinctRooms,
+      filterAndSortSubmissions,
+      isSubmissionEffectivelyGraded,
+      buildScoreCsvContent,
+      buildExportFilename
+    } from './js/teacher_export.mjs?v=20261202-1';
 
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
@@ -423,6 +440,8 @@
 
       document.getElementById('btn-refresh-subs').onclick = loadSubmissions;
       document.getElementById('filter-exam-set').onchange = loadSubmissions;
+      document.getElementById('filter-classroom').onchange = renderSubmissionsList;
+      document.getElementById('btn-export-csv').onclick = exportScoresCsv;
       document.getElementById('btn-save-grade').onclick = saveCurrentGrade;
 
       // Exam Bank Manager modal
@@ -567,8 +586,10 @@
           liveAvailableRooms = res.availableRooms || [];
           liveExamSets = { ...EXAM_SETS, ...(res.examSets || {}) };
           syncExamFilterDropdowns();
+          syncClassroomFilterDropdown();
           renderExamCatalogTable();
           renderRoomCheckboxes(collectSelectedAllowedRooms());
+          renderSubmissionsList();
         }
       } catch (err) {
         console.error('Failed to load exam catalog:', err);
@@ -1117,12 +1138,29 @@
     }
 
     function extractRoomName(rawClassroom) {
-      return String(rawClassroom || '').trim().replace(/\s*เลขที่.*$/i, '').trim();
+      return parseClassroomAndNumber(rawClassroom).roomName;
+    }
+
+    function syncClassroomFilterDropdown() {
+      const filterEl = document.getElementById('filter-classroom');
+      if (!filterEl) return;
+      const prevRoom = filterEl.value || 'ALL';
+      const rooms = extractDistinctRooms(submissions, rosterStudents, liveAvailableRooms);
+      filterEl.innerHTML = '<option value="ALL">ทุกห้องเรียน</option>';
+      rooms.forEach((rm) => {
+        const opt = document.createElement('option');
+        opt.value = rm;
+        opt.innerText = rm;
+        filterEl.appendChild(opt);
+      });
+      filterEl.value = rooms.includes(prevRoom) ? prevRoom : 'ALL';
     }
 
     function getFilteredRoster(roomFilter) {
-      if (!roomFilter || roomFilter === 'ALL') return rosterStudents;
-      return rosterStudents.filter((s) => (s.roomName || extractRoomName(s.classroom)) === roomFilter);
+      const filtered = (!roomFilter || roomFilter === 'ALL')
+        ? rosterStudents
+        : rosterStudents.filter((s) => (s.roomName || extractRoomName(s.classroom)) === roomFilter);
+      return sortRosterByStudentNumber(filtered);
     }
 
     async function loadRosterSessions() {
@@ -1135,12 +1173,13 @@
           tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">โหลดข้อมูลล้มเหลว: ${res.error || 'ไม่สามารถดึงข้อมูลได้'}</td></tr>`;
           return;
         }
-        rosterStudents = res.students;
+        rosterStudents = sortRosterByStudentNumber(res.students);
+        syncClassroomFilterDropdown();
 
         // Populate room filter dropdown preserving current selection if valid
         const filterEl = document.getElementById('session-room-filter');
         const prevRoom = filterEl.value || 'ALL';
-        const rooms = Array.from(new Set(rosterStudents.map(s => s.roomName || extractRoomName(s.classroom)).filter(Boolean)));
+        const rooms = Array.from(new Set(rosterStudents.map(s => s.roomName || extractRoomName(s.classroom)).filter(Boolean))).sort(compareNaturalText);
         filterEl.innerHTML = '<option value="ALL">ทุกห้องเรียน</option>';
         rooms.forEach((rm) => {
           const opt = document.createElement('option');
@@ -1250,7 +1289,7 @@
 
       try {
         const res = await transport.getSubmissions(examFilter, currentTeacherPin);
-        submissions = (res.submissions || []).map((sub) => {
+        const mapped = (res.submissions || []).map((sub) => {
           const cached = cachedSubmissionImages.get(sub.submissionId);
           const mergedImgs = { ...(cached || {}), ...(sub.canvasImages || {}) };
           if (Object.keys(mergedImgs).length > 0) {
@@ -1258,7 +1297,8 @@
           }
           return { ...sub, canvasImages: mergedImgs };
         });
-        document.getElementById('sub-count').innerText = submissions.length;
+        submissions = sortSubmissionsByStudentNumber(mapped);
+        syncClassroomFilterDropdown();
         renderSubmissionsList();
       } catch (err) {
         listEl.innerHTML = `<div class="p-4 text-xs text-rose-500 text-center">โหลดข้อมูลล้มเหลว: ${err.message}</div>`;
@@ -1269,22 +1309,32 @@
       const listEl = document.getElementById('submissions-list');
       listEl.innerHTML = '';
 
-      if (submissions.length === 0) {
+      const roomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
+      const visibleSubmissions = filterAndSortSubmissions(submissions, { classroom: roomFilter });
+      document.getElementById('sub-count').innerText = visibleSubmissions.length;
+
+      if (visibleSubmissions.length === 0) {
         listEl.innerHTML = '<div class="p-6 text-xs text-slate-400 text-center">ยังไม่มีนักเรียนส่งข้อสอบ</div>';
         return;
       }
 
-      submissions.forEach((sub) => {
+      visibleSubmissions.forEach((sub) => {
         const incCount = sub.incidentCount !== undefined ? sub.incidentCount : (sub.incidentLogs || []).length;
         const isSelected = selectedSub && selectedSub.submissionId === sub.submissionId;
+        const { studentNumber } = parseClassroomAndNumber(sub.student.classroom);
+        const numberPrefix = studentNumber !== null ? `เลขที่ ${studentNumber} • ` : '';
+        const examSet = liveExamSets[sub.examId] || EXAM_SETS[sub.examId] || null;
+        const isGraded = isSubmissionEffectivelyGraded(sub, examSet);
+        const displayScore = sub.totalScore !== undefined && sub.totalScore !== null ? sub.totalScore : Number(sub.mcqScore || 0);
+
         const item = document.createElement('button');
         item.type = 'button';
         item.className = `w-full text-left p-3.5 transition-all hover:bg-slate-50 ${isSelected ? 'bg-indigo-50 border-l-4 border-indigo-600' : ''}`;
         item.innerHTML = `
           <div class="flex items-center justify-between mb-1">
-            <span class="font-bold text-sm text-slate-800">${sub.student.name}</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${sub.gradingStatus === 'GRADED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
-              ${sub.gradingStatus === 'GRADED' ? `ตรวจแล้ว (${sub.totalScore})` : 'รอตรวจ'}
+            <span class="font-bold text-sm text-slate-800">${numberPrefix}${sub.student.name}</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${isGraded ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
+              ${isGraded ? `ตรวจแล้ว (${displayScore})` : 'รอตรวจ'}
             </span>
           </div>
           <div class="flex items-center justify-between text-xs text-slate-500">
@@ -1297,6 +1347,75 @@
         item.onclick = () => selectSubmission(sub);
         listEl.appendChild(item);
       });
+    }
+
+    async function exportScoresCsv() {
+      const examId = document.getElementById('filter-exam-set').value || '';
+      if (!examId) {
+        alert('กรุณาเลือกชุดข้อสอบที่ต้องการนำออกคะแนนก่อนครับ (ไม่สามารถนำออกขณะเลือก "ทุกชุดข้อสอบ" ได้)');
+        return;
+      }
+
+      const btn = document.getElementById('btn-export-csv');
+      const classroomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
+      btn.disabled = true;
+      btn.innerHTML = '<span>⏳</span> กำลังเตรียมไฟล์ CSV...';
+
+      try {
+        await catalogReadyPromise;
+        const [subRes, rosterRes] = await Promise.all([
+          transport.getSubmissions(examId, currentTeacherPin),
+          transport.getRosterStatus(currentTeacherPin, examId)
+        ]);
+        if (!rosterRes || !rosterRes.ok || !Array.isArray(rosterRes.students)) {
+          alert('❌ ไม่สามารถดึงรายชื่อนักเรียนจากชีตได้: ' + ((rosterRes && rosterRes.error) || 'Unknown error'));
+          return;
+        }
+
+        const freshSubmissions = sortSubmissionsByStudentNumber((subRes && subRes.submissions) || []).map((sub) => {
+          const cached = cachedSubmissionImages.get(sub.submissionId);
+          const mergedImgs = { ...(cached || {}), ...(sub.canvasImages || {}) };
+          if (Object.keys(mergedImgs).length > 0) {
+            cachedSubmissionImages.set(sub.submissionId, mergedImgs);
+          }
+          return { ...sub, canvasImages: mergedImgs };
+        });
+
+        submissions = freshSubmissions;
+        rosterStudents = sortRosterByStudentNumber(rosterRes.students);
+        syncClassroomFilterDropdown();
+        renderSubmissionsList();
+
+        const catalogEntry = liveCatalog.find((x) => x.id === examId);
+        const allowedRooms = catalogEntry && Array.isArray(catalogEntry.allowedRooms) && catalogEntry.allowedRooms.length > 0
+          ? catalogEntry.allowedRooms
+          : ['ALL'];
+        const examSet = liveExamSets[examId] || EXAM_SETS[examId] || null;
+
+        const csvContent = buildScoreCsvContent({
+          examId,
+          examSet,
+          allowedRooms,
+          submissions: freshSubmissions,
+          rosterStudents,
+          classroomFilter
+        });
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = buildExportFilename(examId, classroomFilter);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        alert('❌ นำออก CSV ไม่สำเร็จ: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>📥</span> นำออก CSV';
+      }
     }
 
     async function selectSubmission(sub) {
