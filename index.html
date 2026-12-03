@@ -71,10 +71,16 @@
       white-space: nowrap;
     }
     .scratch-canvas-el {
-      touch-action: pan-x pan-y pinch-zoom;
+      touch-action: pan-y pinch-zoom;
     }
     .scratch-canvas-el.touch-draw-active {
       touch-action: none;
+    }
+    .sheet-grid-lined {
+      background-image:
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.24) 1px, transparent 1px),
+        linear-gradient(to right, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+      background-size: 28px 28px;
     }
     button, .choice-card, a { touch-action: manipulation; }
     .choice-card:hover { border-color: #3b82f6; background-color: #eff6ff; }
@@ -316,6 +322,7 @@
           <button type="button" data-pen="#2563eb" class="modal-pen-btn w-6 h-6 rounded-full bg-blue-600 border-2 border-white"></button>
           <button type="button" data-pen="#dc2626" class="modal-pen-btn w-6 h-6 rounded-full bg-red-600 border-2 border-white"></button>
           <button type="button" id="btn-modal-eraser" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ยางลบ</button>
+          <button type="button" id="btn-modal-grid" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium" title="เปิดหรือปิดเส้นตารางช่วยเขียน">▦ ตาราง</button>
           <button type="button" id="btn-modal-touch-draw" class="px-2.5 py-1 text-xs rounded border border-indigo-300 bg-indigo-50 text-indigo-800 font-bold" title="เปิดหรือปิดการวาดด้วยนิ้ว (ปิด = เฉพาะปากกา/กันวางมือ)">✍ วาดด้วยนิ้ว: ปิด</button>
         </div>
         <div class="flex items-center gap-1.5">
@@ -326,11 +333,39 @@
       </div>
       <!-- Collapsible Question Reference Strip -->
       <div id="modal-question-panel" class="bg-blue-50/70 border-b border-blue-200 px-4 py-2 text-xs sm:text-sm text-slate-800 max-h-36 overflow-y-auto leading-relaxed"></div>
-      <!-- Zero-Lag Drawing Surface -->
-      <div class="flex-1 relative bg-white cursor-crosshair">
-        <canvas id="modal-scratch-canvas" class="scratch-canvas-el touch-draw-active absolute inset-0 w-full h-full"></canvas>
-        <div id="modal-canvas-empty-hint" class="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-400 text-xs px-4 text-center">
-          โหมดเฉพาะปากกา (กันวางมือ) • ใช้ปากกาสไตลัส/Apple Pencil/เมาส์เขียนได้ทันที (ไม่มีปากกา กดปุ่ม "✍ วาดด้วยนิ้ว" ด้านบน)
+      <!-- Zero-Lag Expandable Drawing Surface -->
+      <div class="flex-1 min-h-0 relative flex overflow-hidden bg-slate-100">
+        <div id="modal-canvas-scroll" class="flex-1 h-full overflow-y-auto relative bg-white">
+          <div id="modal-canvas-sheet" class="relative w-full bg-white cursor-crosshair" style="min-height: 100%;">
+            <div id="modal-canvas-grid" class="hidden absolute inset-0 pointer-events-none sheet-grid-lined"></div>
+            <div id="modal-section-dividers" class="absolute inset-0 pointer-events-none"></div>
+            <canvas id="modal-scratch-canvas" class="scratch-canvas-el absolute inset-0 w-full h-full"></canvas>
+            <div id="modal-canvas-empty-hint" class="absolute inset-x-0 top-0 h-72 flex items-center justify-center pointer-events-none text-slate-400 text-xs px-4 text-center">
+              โหมดเฉพาะปากกา (กันวางมือ) • ใช้ปากกาสไตลัส/Apple Pencil/เมาส์เขียนได้ทันที (ไม่มีปากกา กดปุ่ม "✍ วาดด้วยนิ้ว" ด้านบน)
+            </div>
+          </div>
+        </div>
+        <!-- Dedicated Scroll Rail (shown when Finger Draw is active on expanded sheets) -->
+        <div id="modal-finger-scroll-rail" class="hidden w-8 bg-slate-50 border-l border-slate-200 flex-col items-center justify-between py-2 px-1 select-none flex-shrink-0">
+          <button type="button" id="btn-rail-scroll-up" class="w-6 h-8 rounded bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700" title="เลื่อนขึ้น">▲</button>
+          <span class="text-[10px] font-semibold text-slate-400 [writing-mode:vertical-rl] rotate-180">แถบเลื่อน</span>
+          <button type="button" id="btn-rail-scroll-down" class="w-6 h-8 rounded bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700" title="เลื่อนลง">▼</button>
+        </div>
+      </div>
+      <!-- Paper Size & Scroll Control Bar -->
+      <div class="bg-slate-50 border-t border-slate-200 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 flex-wrap text-xs">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span id="modal-paper-status" class="text-[11px] font-bold text-slate-600">📄 กระดาษ: 1/4 ช่วง</span>
+          <button type="button" id="btn-modal-expand-paper" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[11px] font-bold shadow-sm">
+            + เพิ่มพื้นที่กระดาษ
+          </button>
+          <button type="button" id="btn-modal-shrink-paper" class="hidden px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold">
+            − ลดพื้นที่ว่าง
+          </button>
+        </div>
+        <div id="modal-scroll-nav-group" class="hidden flex items-center gap-1">
+          <button type="button" id="btn-modal-scroll-up" class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700">▲ ขึ้น</button>
+          <button type="button" id="btn-modal-scroll-down" class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700">▼ ลง</button>
         </div>
       </div>
       <!-- Synced Final Answer Bar (shown for Constructed Questions) -->
@@ -455,10 +490,19 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261203-1';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261203-1';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-1';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261203-1';
+    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261203-2';
+    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261203-2';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-2';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261203-2';
+    import {
+      MIN_PAPER_SECTIONS,
+      MAX_PAPER_SECTIONS,
+      clampPaperSections,
+      computeSheetHeight,
+      canShrinkPaperSection,
+      shouldPreventTouchStartForCanvas,
+      computeStrokeExportBounds
+    } from './js/work_sheet.mjs?v=20261203-2';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -1493,6 +1537,18 @@
       return (engine && engine.getState().strokeHistory[idx]) || [];
     }
 
+    function getPaperSectionsForQuestion(idx) {
+      return clampPaperSections((engine && engine.getState().paperSections && engine.getState().paperSections[idx]) || 1);
+    }
+
+    function setPaperSectionsForQuestion(idx, nextSections) {
+      const clamped = clampPaperSections(nextSections);
+      if (engine && typeof engine.recordPaperSections === 'function') {
+        engine.recordPaperSections(idx, clamped);
+      }
+      return clamped;
+    }
+
     function scheduleStrokePersist(idx, strokes) {
       pendingStrokeCache[idx] = strokes;
       delete renderedPngCache[idx];
@@ -1574,12 +1630,16 @@
       targetCtx.stroke();
     }
 
-    // Zero-Lag Synchronous Canvas Controller (cached rect, coalesced events, touchstart preventDefault, dpr <= 2)
+    // Zero-Lag Synchronous Expandable Sheet Canvas Controller
     function createLowLatencyCanvasController({
+      scrollEl,
+      sheetEl,
+      dividersEl,
       canvasEl,
       emptyHintEl,
       getQIdx,
-      initialTouchDraw = true
+      initialTouchDraw = false,
+      onAfterStrokeOrResize = null
     }) {
       const targetCtx = canvasEl.getContext('2d');
       let displayScale = 1;
@@ -1591,34 +1651,68 @@
       let cachedRect = null;
       let cachedWidth = 0;
       let cachedHeight = 0;
+      let baseSectionHeight = 420;
       let lastPt = null;
 
-      // Block Safari/iOS touch gesture recognizer wait so pointermove fires immediately and palm rests don't pan modal
+      function syncTouchClass() {
+        canvasEl.classList.toggle('touch-draw-active', allowTouchDraw);
+      }
+      syncTouchClass();
+
+      // Block Safari/iOS touch gesture wait only for stylus or when finger-draw is active (allows 1-finger scroll in Stylus-Only mode)
       canvasEl.addEventListener('touchstart', (e) => {
-        if (isActivePhase()) {
+        if (shouldPreventTouchStartForCanvas({
+          isActivePhase: isActivePhase(),
+          allowTouchDraw,
+          touches: e.touches
+        })) {
           e.preventDefault();
         }
       }, { passive: false });
 
-      function resize() {
-        const rect = canvasEl.parentElement.getBoundingClientRect();
-        if (rect.width < 2 || rect.height < 2) return;
-        cachedWidth = rect.width;
-        cachedHeight = rect.height;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvasEl.width = Math.max(1, Math.round(rect.width * dpr));
-        canvasEl.height = Math.max(1, Math.round(rect.height * dpr));
-        redraw();
+      function renderSectionDividers(sections, baseH) {
+        if (!dividersEl) return;
+        dividersEl.innerHTML = '';
+        for (let s = 1; s < sections; s++) {
+          const line = document.createElement('div');
+          line.className = 'absolute inset-x-0 border-t-2 border-dashed border-slate-200 flex justify-end pr-3';
+          line.style.top = `${s * baseH}px`;
+          line.innerHTML = `<span class="bg-white/90 px-2 py-0.5 -mt-3 text-[10px] font-bold text-slate-400 rounded border border-slate-200">ช่วงที่ ${s + 1}</span>`;
+          dividersEl.appendChild(line);
+        }
       }
 
-      function redraw() {
+      function resize() {
+        const vpRect = scrollEl ? scrollEl.getBoundingClientRect() : canvasEl.parentElement.getBoundingClientRect();
+        if (vpRect.width < 2 || vpRect.height < 2) return;
+        baseSectionHeight = Math.max(300, Math.round(vpRect.height));
+        const sections = getPaperSectionsForQuestion(getQIdx());
+        const targetHeight = computeSheetHeight(baseSectionHeight, sections);
+        if (sheetEl) {
+          sheetEl.style.height = `${targetHeight}px`;
+        }
+        renderSectionDividers(sections, baseSectionHeight);
+
+        const rect = sheetEl ? sheetEl.getBoundingClientRect() : vpRect;
+        cachedWidth = Math.max(vpRect.width, rect.width);
+        cachedHeight = targetHeight;
+        const maxDpr = targetHeight > 1600 ? 1.5 : 2;
+        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+        canvasEl.width = Math.max(1, Math.round(cachedWidth * dpr));
+        canvasEl.height = Math.max(1, Math.round(cachedHeight * dpr));
+        redraw(dpr);
+        if (onAfterStrokeOrResize) onAfterStrokeOrResize();
+      }
+
+      function redraw(dprOverride = null) {
         const idx = getQIdx();
         const strokes = getStrokeListForQuestion(idx);
-        const w = cachedWidth || canvasEl.parentElement.getBoundingClientRect().width;
-        const h = cachedHeight || canvasEl.parentElement.getBoundingClientRect().height;
+        const w = cachedWidth || (scrollEl && scrollEl.clientWidth) || canvasEl.parentElement.getBoundingClientRect().width;
+        const h = cachedHeight || computeSheetHeight(baseSectionHeight, getPaperSectionsForQuestion(idx));
         if (w < 2 || h < 2) return;
         displayScale = computeCanvasDisplayScale(strokes, w, h);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const maxDpr = h > 1600 ? 1.5 : 2;
+        const dpr = dprOverride || Math.min(window.devicePixelRatio || 1, maxDpr);
         targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         targetCtx.clearRect(0, 0, w, h);
         targetCtx.setTransform(dpr * displayScale, 0, 0, dpr * displayScale, 0, 0);
@@ -1705,6 +1799,7 @@
         currentStroke = null;
         lastPt = null;
         cachedRect = null;
+        if (onAfterStrokeOrResize) onAfterStrokeOrResize();
       };
       canvasEl.addEventListener('pointerup', stopDraw);
       canvasEl.addEventListener('pointercancel', stopDraw);
@@ -1712,6 +1807,7 @@
       return {
         resize,
         redraw,
+        getBaseSectionHeight: () => baseSectionHeight,
         setPen(nextColor) {
           tool = 'pen';
           color = nextColor;
@@ -1721,6 +1817,7 @@
         },
         setTouchDraw(flag) {
           allowTouchDraw = Boolean(flag);
+          syncTouchClass();
           return allowTouchDraw;
         },
         isTouchDrawEnabled() {
@@ -1732,11 +1829,18 @@
           list.pop();
           scheduleStrokePersist(idx, list);
           redraw();
+          if (onAfterStrokeOrResize) onAfterStrokeOrResize();
         },
         clear() {
           const idx = getQIdx();
+          const existing = getStrokeListForQuestion(idx);
+          if (existing.length > 0 && !confirm('ต้องการล้างลายเส้นทั้งหมดในข้อนี้ใช่หรือไม่?')) {
+            return;
+          }
           scheduleStrokePersist(idx, []);
-          redraw();
+          setPaperSectionsForQuestion(idx, MIN_PAPER_SECTIONS);
+          if (scrollEl) scrollEl.scrollTop = 0;
+          resize();
         }
       };
     }
@@ -1856,6 +1960,38 @@
       }
 
       const TOUCH_DRAW_PREF_KEY = 'lockdown_exam_touch_draw_pref';
+      const GRID_PREF_KEY = 'lockdown_exam_grid_pref';
+      const scrollEl = document.getElementById('modal-canvas-scroll');
+
+      function syncPaperControlsUi() {
+        const sections = getPaperSectionsForQuestion(modalScratchQIdx);
+        const strokes = getStrokeListForQuestion(modalScratchQIdx);
+        const baseH = modalCanvasCtrl ? modalCanvasCtrl.getBaseSectionHeight() : 420;
+        const canShrink = canShrinkPaperSection(strokes, baseH, sections);
+        const touchEnabled = modalCanvasCtrl ? modalCanvasCtrl.isTouchDrawEnabled() : false;
+
+        const statusEl = document.getElementById('modal-paper-status');
+        if (statusEl) statusEl.innerText = `📄 กระดาษ: ${sections}/${MAX_PAPER_SECTIONS} ช่วง`;
+
+        const expandBtn = document.getElementById('btn-modal-expand-paper');
+        if (expandBtn) {
+          expandBtn.disabled = sections >= MAX_PAPER_SECTIONS;
+          expandBtn.innerText = sections >= MAX_PAPER_SECTIONS ? '✓ เพิ่มเต็ม 4 ช่วงแล้ว' : '+ เพิ่มพื้นที่กระดาษ';
+        }
+        const shrinkBtn = document.getElementById('btn-modal-shrink-paper');
+        if (shrinkBtn) shrinkBtn.classList.toggle('hidden', !canShrink);
+
+        const scrollNav = document.getElementById('modal-scroll-nav-group');
+        if (scrollNav) scrollNav.classList.toggle('hidden', sections <= 1);
+
+        const rail = document.getElementById('modal-finger-scroll-rail');
+        if (rail) {
+          const showRail = touchEnabled && sections > 1;
+          rail.classList.toggle('hidden', !showRail);
+          rail.classList.toggle('flex', showRail);
+        }
+      }
+
       const syncTouchDrawButton = (enabled) => {
         const touchBtn = document.getElementById('btn-modal-touch-draw');
         const hintEl = document.getElementById('modal-canvas-empty-hint');
@@ -1867,20 +2003,38 @@
         }
         if (hintEl) {
           hintEl.innerText = enabled
-            ? 'โหมดวาดด้วยนิ้ว: เปิด • ใช้ปากกาสไตลัส นิ้ว หรือเมาส์เขียนที่นี่ได้เลย (บันทึกแยกตามข้ออัตโนมัติ)'
-            : 'โหมดเฉพาะปากกา (กันวางมือ) • ใช้ปากกาสไตลัส/Apple Pencil/เมาส์เขียนได้ทันที (ไม่มีปากกา กดปุ่ม "✍ วาดด้วยนิ้ว" ด้านบน)';
+            ? 'โหมดวาดด้วยนิ้ว: เปิด • ใช้ปากกาสไตลัส นิ้ว หรือเมาส์เขียนที่นี่ได้เลย (กด "+ เพิ่มพื้นที่กระดาษ" ด้านล่างได้)'
+            : 'โหมดเฉพาะปากกา (กันวางมือ) • ใช้ปากกาเขียน และใช้ 1 นิ้วเลื่อนขึ้น-ลงเมื่อเพิ่มกระดาษได้ (ไม่มีปากกา กด "✍ วาดด้วยนิ้ว")';
+        }
+        syncPaperControlsUi();
+      };
+
+      const syncGridButton = (enabled) => {
+        const gridEl = document.getElementById('modal-canvas-grid');
+        const gridBtn = document.getElementById('btn-modal-grid');
+        if (gridEl) gridEl.classList.toggle('hidden', !enabled);
+        if (gridBtn) {
+          gridBtn.className = enabled
+            ? 'px-2 py-1 text-xs rounded border border-indigo-500 bg-indigo-600 text-white font-bold'
+            : 'px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium';
         }
       };
 
       if (!modalCanvasCtrl) {
         const savedTouchPref = localStorage.getItem(TOUCH_DRAW_PREF_KEY) === '1';
+        let gridEnabled = localStorage.getItem(GRID_PREF_KEY) === '1';
         modalCanvasCtrl = createLowLatencyCanvasController({
+          scrollEl,
+          sheetEl: document.getElementById('modal-canvas-sheet'),
+          dividersEl: document.getElementById('modal-section-dividers'),
           canvasEl: document.getElementById('modal-scratch-canvas'),
           emptyHintEl: document.getElementById('modal-canvas-empty-hint'),
           getQIdx: () => modalScratchQIdx,
-          initialTouchDraw: savedTouchPref
+          initialTouchDraw: savedTouchPref,
+          onAfterStrokeOrResize: syncPaperControlsUi
         });
         syncTouchDrawButton(savedTouchPref);
+        syncGridButton(gridEnabled);
         bindCanvasToolbar({
           ctrl: modalCanvasCtrl,
           penBtns: [...document.querySelectorAll('.modal-pen-btn')],
@@ -1888,6 +2042,15 @@
           undoBtn: document.getElementById('btn-modal-undo'),
           clearBtn: document.getElementById('btn-modal-clear')
         });
+
+        const gridBtn = document.getElementById('btn-modal-grid');
+        if (gridBtn) {
+          gridBtn.onclick = () => {
+            gridEnabled = !gridEnabled;
+            try { localStorage.setItem(GRID_PREF_KEY, gridEnabled ? '1' : '0'); } catch {}
+            syncGridButton(gridEnabled);
+          };
+        }
 
         const touchDrawBtn = document.getElementById('btn-modal-touch-draw');
         if (touchDrawBtn) {
@@ -1897,6 +2060,36 @@
             syncTouchDrawButton(next);
           };
         }
+
+        const scrollBySectionStep = (dir) => {
+          if (!scrollEl || !modalCanvasCtrl) return;
+          const step = Math.round(modalCanvasCtrl.getBaseSectionHeight() * 0.75);
+          scrollEl.scrollBy({ top: dir * step, behavior: 'smooth' });
+        };
+
+        document.getElementById('btn-modal-scroll-up').onclick = () => scrollBySectionStep(-1);
+        document.getElementById('btn-modal-scroll-down').onclick = () => scrollBySectionStep(1);
+        document.getElementById('btn-rail-scroll-up').onclick = () => scrollBySectionStep(-1);
+        document.getElementById('btn-rail-scroll-down').onclick = () => scrollBySectionStep(1);
+
+        document.getElementById('btn-modal-expand-paper').onclick = () => {
+          const cur = getPaperSectionsForQuestion(modalScratchQIdx);
+          if (cur >= MAX_PAPER_SECTIONS) return;
+          const prevHeight = computeSheetHeight(modalCanvasCtrl.getBaseSectionHeight(), cur);
+          setPaperSectionsForQuestion(modalScratchQIdx, cur + 1);
+          modalCanvasCtrl.resize();
+          if (scrollEl) {
+            scrollEl.scrollTo({ top: Math.max(0, prevHeight - 60), behavior: 'smooth' });
+          }
+        };
+
+        document.getElementById('btn-modal-shrink-paper').onclick = () => {
+          const cur = getPaperSectionsForQuestion(modalScratchQIdx);
+          const strokes = getStrokeListForQuestion(modalScratchQIdx);
+          if (!canShrinkPaperSection(strokes, modalCanvasCtrl.getBaseSectionHeight(), cur)) return;
+          setPaperSectionsForQuestion(modalScratchQIdx, cur - 1);
+          modalCanvasCtrl.resize();
+        };
 
         const togglePromptBtn = document.getElementById('btn-toggle-modal-prompt');
         if (togglePromptBtn) {
@@ -1964,6 +2157,8 @@
       const qSel = document.getElementById('scratchpad-q-select');
       if (qSel) qSel.value = String(qIdx);
       syncModalContext(qIdx);
+      const scrollEl = document.getElementById('modal-canvas-scroll');
+      if (scrollEl) scrollEl.scrollTop = 0;
       document.getElementById('scratchpad-modal').classList.remove('hidden');
       if (modalCanvasCtrl) {
         modalCanvasCtrl.resize();
@@ -1971,18 +2166,14 @@
     }
 
     function renderStrokesToDataUrl(strokes) {
-      let maxX = 600;
-      let maxY = 400;
-      strokes.forEach((strk) => {
-        (strk.points || []).forEach((pt) => {
-          if (pt.x + 20 > maxX) maxX = pt.x + 20;
-          if (pt.y + 20 > maxY) maxY = pt.y + 20;
-        });
-      });
+      const bounds = computeStrokeExportBounds(strokes);
       const offscreen = document.createElement('canvas');
-      offscreen.width = Math.ceil(maxX);
-      offscreen.height = Math.ceil(maxY);
+      offscreen.width = bounds.width;
+      offscreen.height = bounds.height;
       const offCtx = offscreen.getContext('2d');
+      if (bounds.scale !== 1) {
+        offCtx.scale(bounds.scale, bounds.scale);
+      }
       offCtx.lineCap = 'round';
       offCtx.lineJoin = 'round';
       strokes.forEach((strk) => drawStrokePath(strk, offCtx));

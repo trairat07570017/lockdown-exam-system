@@ -324,4 +324,11 @@ test('remoteUnlock transitions LOCKED back to ACTIVE while preserving incidentLo
   assert.equal(unlockRes.remoteUnlocked, true);
   assert.equal(engine.getState().phase, 'ACTIVE');
   assert.equal(engine.getState().incidentLogs.length, 1);
+
+  // Paper sections persist per question across reload
+  engine.recordPaperSections(2, 3);
+  assert.equal(engine.getState().paperSections[2], 3);
+  const reloaded = createExamEngine({ examId: 'quiz_m4_1', durationSeconds: 3000, storage, transport });
+  assert.equal(reloaded.restoreSession('40130'), true);
+  assert.equal(reloaded.getState().paperSections[2], 3);
 });

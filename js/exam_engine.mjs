@@ -32,6 +32,7 @@ export function createExamEngine({
       currentQIndex: 0,
       answers: {},
       strokeHistory: {},
+      paperSections: {},
       incidentLogs: [],
       lastViolationReason: null,
       lastViolationTime: null,
@@ -203,6 +204,13 @@ export function createExamEngine({
     persist();
   }
 
+  function recordPaperSections(qIndex, sections) {
+    if (state.phase !== 'ACTIVE' && state.phase !== 'LOCKED') return;
+    const count = Math.max(1, Math.min(4, Math.floor(Number(sections) || 1)));
+    state.paperSections[qIndex] = count;
+    persist();
+  }
+
   function tickTimer() {
     if (state.phase !== 'ACTIVE' && state.phase !== 'LOCKED') return false;
     if (state.remainingSeconds > 0) {
@@ -286,6 +294,7 @@ export function createExamEngine({
     setCurrentQuestion,
     recordAnswer,
     recordStrokes,
+    recordPaperSections,
     tickTimer,
     submitExam,
     clearSavedSession,

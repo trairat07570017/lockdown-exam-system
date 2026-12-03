@@ -495,10 +495,12 @@
     <div id="expand-toolbar" class="bg-slate-100 border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center justify-between gap-2 flex-wrap flex-shrink-0"></div>
 
     <!-- Expand Canvas Stage -->
-    <div class="flex-1 min-h-0 p-2 sm:p-4 flex items-center justify-center">
-      <div class="relative w-full h-full max-w-6xl bg-white rounded-2xl border border-slate-300 shadow-2xl overflow-hidden">
-        <div id="expand-bg-slot" class="absolute inset-0 w-full h-full pointer-events-none select-none"></div>
-        <canvas id="expand-redpen-canvas" class="absolute inset-0 w-full h-full redpen-canvas-stylus cursor-crosshair"></canvas>
+    <div class="flex-1 min-h-0 p-2 sm:p-4 flex justify-center overflow-hidden">
+      <div id="expand-scroll-wrap" class="w-full h-full max-w-6xl bg-white rounded-2xl border border-slate-300 shadow-2xl overflow-y-auto">
+        <div id="expand-stage" class="relative w-full bg-white" style="min-height: 100%; height: 100%;">
+          <div id="expand-bg-slot" class="absolute inset-0 w-full h-full pointer-events-none select-none"></div>
+          <canvas id="expand-redpen-canvas" class="absolute inset-0 w-full h-full redpen-canvas-stylus cursor-crosshair"></canvas>
+        </div>
       </div>
     </div>
   </div>
@@ -527,6 +529,7 @@
       filterCatalogExamsForRoom,
       resolveExamSelectionForRoom
     } from './js/teacher_ux.mjs?v=20261203-2';
+    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261203-2';
 
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
@@ -2011,6 +2014,7 @@
             const url = merged[idx] || (sub.annotatedImages && sub.annotatedImages[idx]);
             if (url) {
               slot.innerHTML = `<img id="bg-img-${idx}" src="${url}" class="w-full h-full object-contain pointer-events-none select-none">`;
+              bindStageImageAspect(idx);
             } else {
               slot.innerHTML = `<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`;
             }
@@ -2407,16 +2411,18 @@
           <div id="rp-toolbar-${idx}" class="flex items-center justify-between gap-2 flex-wrap">
             ${buildRedPenToolbarHtml(`rp-${idx}`, { showExpand: true })}
           </div>
-          <div class="relative bg-white border border-slate-300 rounded-xl overflow-hidden h-[380px] sm:h-[440px] lg:h-[480px]">
-            <div id="bg-slot-${idx}" class="absolute inset-0 w-full h-full pointer-events-none select-none">
-              ${studentImgUrl
-                ? `<img id="bg-img-${idx}" src="${studentImgUrl}" class="w-full h-full object-contain pointer-events-none select-none">`
-                : pendingImageSet.has(idx)
-                  ? `<div class="w-full h-full flex items-center justify-center text-xs text-indigo-500 font-medium animate-pulse pointer-events-none">⏳ กำลังโหลดภาพลายมือนักเรียนจาก Google Drive...</div>`
-                  : `<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`
-              }
+          <div class="border border-slate-300 rounded-xl bg-slate-100 overflow-y-auto max-h-[70vh]">
+            <div id="rp-stage-${idx}" class="relative bg-white w-full" style="height: 440px;">
+              <div id="bg-slot-${idx}" class="absolute inset-0 w-full h-full pointer-events-none select-none">
+                ${studentImgUrl
+                  ? `<img id="bg-img-${idx}" src="${studentImgUrl}" class="w-full h-full object-contain pointer-events-none select-none">`
+                  : pendingImageSet.has(idx)
+                    ? `<div class="w-full h-full flex items-center justify-center text-xs text-indigo-500 font-medium animate-pulse pointer-events-none">⏳ กำลังโหลดภาพลายมือนักเรียนจาก Google Drive...</div>`
+                    : `<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`
+                }
+              </div>
+              <canvas id="red-pen-canvas-${idx}" class="absolute inset-0 w-full h-full redpen-canvas-stylus cursor-crosshair"></canvas>
             </div>
-            <canvas id="red-pen-canvas-${idx}" class="absolute inset-0 w-full h-full redpen-canvas-stylus cursor-crosshair"></canvas>
           </div>
         `;
         card.appendChild(canvasSection);
@@ -2424,6 +2430,7 @@
 
         renderRubricButtonsForQuestion(card.querySelector(`#rubric-bar-${idx}`), idx, q, examSet, sub);
         setupRedPenEditor(idx, sub, canvasSection.querySelector(`#rp-toolbar-${idx}`));
+        if (studentImgUrl) bindStageImageAspect(idx);
       });
 
       syncAllToolbarsUi();
@@ -2551,6 +2558,21 @@
       syncUndoRedoButtons();
     }
 
+    function bindStageImageAspect(idx) {
+      const stageEl = document.getElementById(`rp-stage-${idx}`);
+      const imgEl = document.getElementById(`bg-img-${idx}`);
+      if (!stageEl || !imgEl) return;
+      const applyHeight = () => {
+        if (!imgEl.naturalWidth || !imgEl.naturalHeight) return;
+        const w = stageEl.clientWidth || (stageEl.parentElement && stageEl.parentElement.clientWidth) || 720;
+        const h = computeAspectBoxHeight(imgEl.naturalWidth, imgEl.naturalHeight, w, { minHeight: 420, maxHeight: 2800 });
+        stageEl.style.height = `${h}px`;
+        if (redPenEditors[idx]) redPenEditors[idx].redraw();
+      };
+      if (imgEl.complete) applyHeight();
+      else imgEl.addEventListener('load', applyHeight, { once: true });
+    }
+
     // =========================================================================
     // FOCUS EXPAND MODAL
     // =========================================================================
@@ -2559,10 +2581,33 @@
     function syncExpandBackground() {
       if (expandedQIdx === null || !selectedSub) return;
       const slot = document.getElementById('expand-bg-slot');
+      const stage = document.getElementById('expand-stage');
+      const scrollWrap = document.getElementById('expand-scroll-wrap');
       const imgUrl = (selectedSub.canvasImages || {})[expandedQIdx] || (selectedSub.annotatedImages && selectedSub.annotatedImages[expandedQIdx]);
-      slot.innerHTML = imgUrl
-        ? `<img src="${imgUrl}" class="w-full h-full object-contain pointer-events-none select-none">`
-        : '<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้</div>';
+      const applyExpandHeight = (img) => {
+        if (!stage || !scrollWrap) return;
+        const minH = Math.max(420, scrollWrap.clientHeight || 500);
+        if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          const w = scrollWrap.clientWidth || 900;
+          const aspectH = computeAspectBoxHeight(img.naturalWidth, img.naturalHeight, w, { minHeight: minH, maxHeight: 3200 });
+          stage.style.height = `${Math.max(minH, aspectH)}px`;
+        } else {
+          stage.style.height = `${minH}px`;
+        }
+        if (expandController) expandController.redraw();
+      };
+
+      if (imgUrl) {
+        slot.innerHTML = `<img id="expand-bg-img" src="${imgUrl}" class="w-full h-full object-contain pointer-events-none select-none">`;
+        const img = document.getElementById('expand-bg-img');
+        if (img) {
+          if (img.complete) applyExpandHeight(img);
+          else img.addEventListener('load', () => applyExpandHeight(img), { once: true });
+        }
+      } else {
+        slot.innerHTML = '<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้</div>';
+        applyExpandHeight(null);
+      }
     }
 
     function renderExpandCanvas() {
@@ -2616,13 +2661,13 @@
         }
       });
 
-      syncExpandBackground();
       if (expandController) {
         expandController.destroy();
         expandController = null;
       }
 
       document.getElementById('redpen-expand-modal').classList.remove('hidden');
+      syncExpandBackground();
 
       const expandCvs = document.getElementById('expand-redpen-canvas');
       expandController = attachInteractiveRedPenCanvas(expandCvs, ed.model, () => {
