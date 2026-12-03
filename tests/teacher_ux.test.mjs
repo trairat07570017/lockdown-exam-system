@@ -6,6 +6,7 @@ import {
   classifyRosterStudentState,
   summarizeProctoringRoster,
   filterProctoringRoster,
+  getRosterIncidentInfo,
   formatRemainingClock,
   isPointerAllowedForRedPen,
   createRedPenStrokeModel,
@@ -149,6 +150,74 @@ test('Live Proctoring classification, summary KPIs, filtering, and clock formatt
   );
   assert.equal(formatRemainingClock(1205), '20:05');
   assert.equal(formatRemainingClock(null), '--:--');
+});
+
+test('Live Proctoring separates LOCKED_ONLY vs INCIDENT across locked/active/submitted states and pins LOCKED rows first', () => {
+  const roster = [
+    {
+      studentId: '5001',
+      name: 'กนก',
+      classroom: 'ม.5/1 เลขที่ 1',
+      roomName: 'ม.5/1',
+      isOnline: true,
+      submittedExams: [],
+      live: { phase: 'ACTIVE', answeredCount: 4, totalQuestions: 10, remainingSeconds: 900, incidentCount: 1, lastViolationReason: 'สลับแท็บ' }
+    },
+    {
+      studentId: '5002',
+      name: 'ขจี',
+      classroom: 'ม.5/1 เลขที่ 2',
+      roomName: 'ม.5/1',
+      isOnline: false,
+      submittedExams: ['midterm_m5'],
+      status: 'ส่งข้อสอบแล้ว',
+      submittedIncident: { examId: 'midterm_m5', incidentCount: 2, incidentText: '[10:05] สลับแอป' }
+    },
+    {
+      studentId: '5003',
+      name: 'คงคา',
+      classroom: 'ม.5/1 เลขที่ 3',
+      roomName: 'ม.5/1',
+      isOnline: false,
+      submittedExams: ['midterm_m5'],
+      status: 'ส่งข้อสอบแล้ว',
+      submittedIncident: null
+    },
+    {
+      studentId: '5010',
+      name: 'งอบ',
+      classroom: 'ม.5/1 เลขที่ 10',
+      roomName: 'ม.5/1',
+      isOnline: true,
+      submittedExams: [],
+      live: { phase: 'LOCKED', answeredCount: 2, totalQuestions: 10, remainingSeconds: 1100, incidentCount: 1, lastViolationReason: 'ย่อหน้าต่าง' }
+    }
+  ];
+
+  // Submitted student incident metadata is included in summary and incident helper
+  assert.equal(getRosterIncidentInfo(roster[1]).count, 2);
+  assert.equal(getRosterIncidentInfo(roster[2]).count, 0);
+  const summary = summarizeProctoringRoster(roster, 'midterm_m5');
+  assert.equal(summary.locked, 1);
+  assert.equal(summary.incidentAlertCount, 3);
+
+  // LOCKED_ONLY matches only actively locked student (5010)
+  assert.deepEqual(
+    filterProctoringRoster(roster, { statusFilter: 'LOCKED_ONLY', examFilter: 'midterm_m5' }).map((s) => s.studentId),
+    ['5010']
+  );
+
+  // INCIDENT matches all 3 groups (LOCKED + ONLINE with incident + SUBMITTED with incident), with LOCKED pinned first
+  assert.deepEqual(
+    filterProctoringRoster(roster, { statusFilter: 'INCIDENT', examFilter: 'midterm_m5' }).map((s) => s.studentId),
+    ['5010', '5001', '5002']
+  );
+
+  // ALL pins LOCKED student (เลขที่ 10) first, then sorts remaining students by student number (1, 2, 3)
+  assert.deepEqual(
+    filterProctoringRoster(roster, { statusFilter: 'ALL', examFilter: 'midterm_m5' }).map((s) => s.studentId),
+    ['5010', '5001', '5002', '5003']
+  );
 });
 
 test('Red Pen vector model supports Stylus-Only guard, eraser, stamps, undo/redo, clear, and dirty tracking', () => {

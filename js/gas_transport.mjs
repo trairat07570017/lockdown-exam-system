@@ -57,10 +57,11 @@ export function createGasTransport({
   storage = typeof localStorage !== 'undefined' ? localStorage : null,
   defaultExamPin = '1234',
   fetcher = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null,
+  beaconSender = (url, data) => (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' ? navigator.sendBeacon(url, data) : false),
   timeoutMs = 25000
 } = {}) {
 
-  async function postToGas(bodyObj) {
+  async function postToGas(bodyObj, { keepalive = false } = {}) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller && timeoutMs > 0
       ? setTimeout(() => controller.abort(), timeoutMs)
@@ -71,6 +72,7 @@ export function createGasTransport({
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(bodyObj)
       };
+      if (keepalive) fetchOpts.keepalive = true;
       if (controller) fetchOpts.signal = controller.signal;
       const res = await fetcher(gasUrl, fetchOpts);
       if (!res.ok) {
@@ -480,10 +482,12 @@ export function createGasTransport({
       remainingSeconds = null,
       incidentCount = 0,
       lastViolationReason = '',
-      lastViolationTime = ''
+      lastViolationTime = '',
+      clientSeq = 0,
+      urgent = false
     }) {
       if (gasUrl && fetcher) {
-        return await postToGas({
+        const payload = {
           action: 'checkSession',
           studentId,
           sessionToken,
@@ -494,8 +498,17 @@ export function createGasTransport({
           remainingSeconds,
           incidentCount,
           lastViolationReason,
-          lastViolationTime
-        });
+          lastViolationTime,
+          clientSeq: Number(clientSeq || 0)
+        };
+        if (urgent && typeof beaconSender === 'function') {
+          try {
+            beaconSender(gasUrl, JSON.stringify(payload));
+          } catch {
+            // Ignore sendBeacon failure and fall through to keepalive fetch
+          }
+        }
+        return await postToGas(payload, { keepalive: Boolean(urgent) });
       }
       const tokens = loadDemoTokens();
       if (phase === 'SUBMITTED') {
@@ -512,6 +525,10 @@ export function createGasTransport({
       const unlocks = loadDemoRemoteUnlocks();
       let remoteUnlock = false;
       let effectivePhase = phase || 'ACTIVE';
+      let nextIncidents = Number(incidentCount || 0);
+      let nextReason = String(lastViolationReason || '');
+      let nextTime = String(lastViolationTime || '');
+      let nextSeq = Number(clientSeq || 0);
       if (unlocks[studentId] && (!unlocks[studentId].sessionToken || unlocks[studentId].sessionToken === sessionToken)) {
         delete unlocks[studentId];
         saveDemoRemoteUnlocks(unlocks);
@@ -519,15 +536,36 @@ export function createGasTransport({
         if (effectivePhase === 'LOCKED') effectivePhase = 'ACTIVE';
       }
       const telemetryMap = loadDemoLiveTelemetry();
+      const prevTel = telemetryMap[studentId] && (!telemetryMap[studentId].sessionToken || telemetryMap[studentId].sessionToken === sessionToken)
+        ? telemetryMap[studentId]
+        : null;
+      const prevSeq = prevTel ? Number(prevTel.clientSeq || 0) : 0;
+      const prevInc = prevTel ? Number(prevTel.incidentCount || 0) : 0;
+      const isOlderSeq = Boolean(!remoteUnlock && prevTel && nextSeq > 0 && prevSeq > 0 && nextSeq < prevSeq);
+      const isStaleActiveDowngrade = Boolean(
+        !remoteUnlock && prevTel && prevTel.phase === 'LOCKED' && effectivePhase === 'ACTIVE' &&
+        (nextIncidents < prevInc || (nextSeq === 0 && prevSeq > 0))
+      );
+      if (isOlderSeq || isStaleActiveDowngrade) {
+        effectivePhase = prevTel.phase || effectivePhase;
+        nextIncidents = Math.max(nextIncidents, prevInc);
+        if (!nextReason && prevTel.lastViolationReason) nextReason = prevTel.lastViolationReason;
+        if (!nextTime && prevTel.lastViolationTime) nextTime = prevTel.lastViolationTime;
+        nextSeq = Math.max(nextSeq, prevSeq);
+      } else if (prevTel && nextIncidents < prevInc) {
+        nextIncidents = prevInc;
+      }
       telemetryMap[studentId] = {
+        sessionToken,
         examId,
         phase: effectivePhase,
         answeredCount: Number(answeredCount || 0),
         totalQuestions: Number(totalQuestions || 0),
         remainingSeconds: remainingSeconds !== null && remainingSeconds !== undefined ? Number(remainingSeconds) : null,
-        incidentCount: Number(incidentCount || 0),
-        lastViolationReason: String(lastViolationReason || ''),
-        lastViolationTime: String(lastViolationTime || ''),
+        incidentCount: nextIncidents,
+        lastViolationReason: nextReason,
+        lastViolationTime: nextTime,
+        clientSeq: nextSeq,
         updatedAt: Date.now()
       };
       saveDemoLiveTelemetry(telemetryMap);
@@ -628,10 +666,30 @@ export function createGasTransport({
       const tokens = loadDemoTokens();
       const submittedMap = loadDemoSubmittedExams();
       const telemetryMap = loadDemoLiveTelemetry();
+      const demoSubmissions = loadDemoSubmissions();
       const mapDemo = (id, name, classroom, roomName) => {
         const activeInfo = parseDemoToken(tokens[id]);
         const submittedExams = submittedMap[id] || [];
         const live = activeInfo.isOnline ? (telemetryMap[id] || null) : null;
+        let submittedIncident = null;
+        if (!activeInfo.isOnline && submittedExams.length > 0) {
+          const checkExams = examId !== 'ALL'
+            ? (submittedExams.includes(examId) ? [examId] : [])
+            : submittedExams;
+          demoSubmissions.forEach((sub) => {
+            if (!sub?.student || sub.student.id !== id) return;
+            if (!checkExams.includes(sub.examId)) return;
+            const incCount = Array.isArray(sub.incidentLogs) ? sub.incidentLogs.length : 0;
+            if (incCount > 0 && (!submittedIncident || incCount > submittedIncident.incidentCount)) {
+              const lastLog = sub.incidentLogs[incCount - 1] || {};
+              submittedIncident = {
+                examId: sub.examId,
+                incidentCount: incCount,
+                incidentText: lastLog.reason ? `[${lastLog.time || '-'}] ${lastLog.reason}` : ''
+              };
+            }
+          });
+        }
         let status = 'ยังไม่เข้าสอบ';
         let isOnline = false;
         if (examId === 'ALL') {
@@ -654,7 +712,7 @@ export function createGasTransport({
             status = 'ส่งข้อสอบแล้ว';
           }
         }
-        return { studentId: id, name, classroom, roomName, activeExamId: activeInfo.examId, submittedExams, status, isOnline, live };
+        return { studentId: id, name, classroom, roomName, activeExamId: activeInfo.examId, submittedExams, status, isOnline, live, submittedIncident };
       };
       return {
         ok: true,

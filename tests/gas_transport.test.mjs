@@ -559,4 +559,76 @@ test('live proctoring telemetry, remoteUnlockStudent, and redPenStrokes persiste
   });
   assert.equal(graded.ok, true);
   assert.deepEqual(graded.submission.redPenStrokes, strokesPayload);
+
+  // Submitted student preserves incident summary in Live Proctoring until teacher resets exam session
+  const rosterAfterSubmit = await transport.getRosterStatus('T_PIN', 'quiz_m4_1');
+  const somchaiSubmitted = rosterAfterSubmit.students.find((s) => s.studentId === '40125');
+  assert.equal(somchaiSubmitted.isOnline, false);
+  assert.equal(somchaiSubmitted.submittedIncident.incidentCount, 1);
+
+  await transport.resetStudentSession('40125', 'T_PIN', 'quiz_m4_1');
+  const rosterAfterReset = await transport.getRosterStatus('T_PIN', 'quiz_m4_1');
+  const somchaiReset = rosterAfterReset.students.find((s) => s.studentId === '40125');
+  assert.equal(somchaiReset.submittedIncident, null);
+});
+
+test('urgent lockout checkSession uses keepalive + sendBeacon, and monotonic clientSeq prevents stale ACTIVE overwrite', async () => {
+  const storage = createFakeStorage();
+  const beaconCalls = [];
+  const fetchCalls = [];
+  const remoteTransport = createGasTransport({
+    gasUrl: 'https://script.google.com/macros/s/fake/exec',
+    examSets: EXAM_SETS,
+    storage,
+    beaconSender: (url, body) => {
+      beaconCalls.push({ url, body: JSON.parse(body) });
+      return true;
+    },
+    fetcher: async (url, opts) => {
+      fetchCalls.push({ url, opts });
+      return { ok: true, json: async () => ({ ok: true, active: true, remoteUnlock: false }) };
+    }
+  });
+
+  await remoteTransport.checkSession({
+    studentId: '40125',
+    sessionToken: 'tok_1',
+    phase: 'LOCKED',
+    examId: 'quiz_m4_1',
+    incidentCount: 1,
+    lastViolationReason: 'สลับแท็บ',
+    clientSeq: 1002,
+    urgent: true
+  });
+
+  assert.equal(beaconCalls.length, 1);
+  assert.equal(beaconCalls[0].body.phase, 'LOCKED');
+  assert.equal(beaconCalls[0].body.clientSeq, 1002);
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].opts.keepalive, true);
+
+  // Demo mode verifies out-of-order stale ACTIVE heartbeat (lower clientSeq) cannot overwrite LOCKED
+  const demoTransport = createGasTransport({ examSets: EXAM_SETS, storage });
+  const loginRes = await demoTransport.login({ examId: 'quiz_m4_1', studentId: '40125', examPin: '1234' });
+  await demoTransport.checkSession({
+    studentId: '40125',
+    sessionToken: loginRes.sessionToken,
+    phase: 'LOCKED',
+    examId: 'quiz_m4_1',
+    incidentCount: 1,
+    lastViolationReason: 'สลับแอป',
+    clientSeq: 2002
+  });
+  await demoTransport.checkSession({
+    studentId: '40125',
+    sessionToken: loginRes.sessionToken,
+    phase: 'ACTIVE',
+    examId: 'quiz_m4_1',
+    incidentCount: 0,
+    clientSeq: 2001
+  });
+  const roster = await demoTransport.getRosterStatus('T_PIN', 'quiz_m4_1');
+  const st = roster.students.find((s) => s.studentId === '40125');
+  assert.equal(st.live.phase, 'LOCKED');
+  assert.equal(st.live.incidentCount, 1);
 });

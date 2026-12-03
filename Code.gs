@@ -343,12 +343,46 @@ function getRemoteUnlockCacheKey(studentId) {
   return "remote_unlock_" + String(studentId || "").trim();
 }
 
+function getLockBackupPropKey(studentId) {
+  return "lock_backup_" + String(studentId || "").trim();
+}
+
+function readLockBackup(studentId) {
+  const sid = String(studentId || "").trim();
+  if (!sid) return null;
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(getLockBackupPropKey(sid));
+    return raw ? safeJsonParse(raw, null) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeLockBackupIfNeeded(studentId, prevTel, nextTel) {
+  const sid = String(studentId || "").trim();
+  if (!sid || !nextTel) return;
+  const hasAlert = nextTel.phase === "LOCKED" || Number(nextTel.incidentCount || 0) > 0;
+  if (!hasAlert) return;
+  const changed = !prevTel ||
+    prevTel.sessionToken !== nextTel.sessionToken ||
+    prevTel.phase !== nextTel.phase ||
+    Number(prevTel.incidentCount || 0) !== Number(nextTel.incidentCount || 0) ||
+    Boolean(prevTel.unlockPending) !== Boolean(nextTel.unlockPending);
+  if (!changed) return;
+  try {
+    PropertiesService.getScriptProperties().setProperty(getLockBackupPropKey(sid), JSON.stringify(nextTel));
+  } catch (e) {}
+}
+
 function clearLiveProctoringCache(studentId) {
   const sid = String(studentId || "").trim();
   if (!sid) return;
   try {
     const cache = CacheService.getScriptCache();
     cache.removeAll([getLiveTelemetryCacheKey(sid), getRemoteUnlockCacheKey(sid)]);
+  } catch (e) {}
+  try {
+    PropertiesService.getScriptProperties().deleteProperty(getLockBackupPropKey(sid));
   } catch (e) {}
 }
 
@@ -388,8 +422,22 @@ function handleCheckSession(data) {
 
       let remoteUnlock = false;
       let effectivePhase = phase || "ACTIVE";
+      let incidentCount = Number(data.incidentCount || 0);
+      let lastViolationReason = String(data.lastViolationReason || "");
+      let lastViolationTime = String(data.lastViolationTime || "");
+      let incomingSeq = Number(data.clientSeq || 0);
+      let prevTel = null;
+
       try {
         const cache = CacheService.getScriptCache();
+        const telKey = getLiveTelemetryCacheKey(studentId);
+        const cachedTel = safeJsonParse(cache.get(telKey), null);
+        const backupTel = readLockBackup(studentId);
+        const candidatePrev = cachedTel || backupTel;
+        if (candidatePrev && (!candidatePrev.sessionToken || candidatePrev.sessionToken === sessionToken)) {
+          prevTel = candidatePrev;
+        }
+
         const unlockKey = getRemoteUnlockCacheKey(studentId);
         const unlockRaw = cache.get(unlockKey);
         if (unlockRaw) {
@@ -403,18 +451,48 @@ function handleCheckSession(data) {
           }
         }
 
+        // ป้องกัน heartbeat เก่า (ACTIVE ก่อนเกิดเหตุ) ที่ส่งมาช้ากว่ามาเขียนทับ LOCKED หรือจำนวนครั้งหลุดจอ
+        const prevSeq = prevTel ? Number(prevTel.clientSeq || 0) : 0;
+        const prevInc = prevTel ? Number(prevTel.incidentCount || 0) : 0;
+        const isOlderSeq = Boolean(!remoteUnlock && prevTel && incomingSeq > 0 && prevSeq > 0 && incomingSeq < prevSeq);
+        const isStaleActiveDowngrade = Boolean(
+          !remoteUnlock &&
+          prevTel &&
+          prevTel.phase === "LOCKED" &&
+          effectivePhase === "ACTIVE" &&
+          (incidentCount < prevInc || (incomingSeq === 0 && prevSeq > 0))
+        );
+
+        if (isOlderSeq || isStaleActiveDowngrade) {
+          effectivePhase = prevTel.phase || effectivePhase;
+          incidentCount = Math.max(incidentCount, prevInc);
+          if (!lastViolationReason && prevTel.lastViolationReason) {
+            lastViolationReason = prevTel.lastViolationReason;
+          }
+          if (!lastViolationTime && prevTel.lastViolationTime) {
+            lastViolationTime = prevTel.lastViolationTime;
+          }
+          incomingSeq = Math.max(incomingSeq, prevSeq);
+        } else if (prevTel && incidentCount < prevInc) {
+          incidentCount = prevInc;
+        }
+
         const telemetryPayload = {
+          sessionToken: sessionToken,
           examId: examId,
           phase: effectivePhase,
           answeredCount: Number(data.answeredCount || 0),
           totalQuestions: Number(data.totalQuestions || 0),
           remainingSeconds: data.remainingSeconds !== undefined && data.remainingSeconds !== null ? Number(data.remainingSeconds) : null,
-          incidentCount: Number(data.incidentCount || 0),
-          lastViolationReason: String(data.lastViolationReason || ""),
-          lastViolationTime: String(data.lastViolationTime || ""),
+          incidentCount: incidentCount,
+          lastViolationReason: lastViolationReason,
+          lastViolationTime: lastViolationTime,
+          clientSeq: incomingSeq,
+          unlockPending: false,
           updatedAt: Date.now()
         };
-        cache.put(getLiveTelemetryCacheKey(studentId), JSON.stringify(telemetryPayload), 21600);
+        cache.put(telKey, JSON.stringify(telemetryPayload), 21600);
+        writeLockBackupIfNeeded(studentId, prevTel, telemetryPayload);
       } catch (e) {}
 
       return jsonResponse({ ok: true, active: true, remoteUnlock: remoteUnlock });
@@ -449,12 +527,24 @@ function handleRemoteUnlockStudent(data) {
         300
       );
       const telKey = getLiveTelemetryCacheKey(studentId);
-      const existingTel = safeJsonParse(cache.get(telKey), null);
-      if (existingTel) {
-        existingTel.phase = "ACTIVE";
-        existingTel.unlockPending = true;
-        existingTel.updatedAt = Date.now();
-        cache.put(telKey, JSON.stringify(existingTel), 21600);
+      const prevTel = safeJsonParse(cache.get(telKey), null) || readLockBackup(studentId);
+      if (prevTel && (!prevTel.sessionToken || prevTel.sessionToken === rawToken)) {
+        const updatedTel = {
+          sessionToken: prevTel.sessionToken || rawToken,
+          examId: prevTel.examId || activeInfo.examId || "",
+          phase: "ACTIVE",
+          answeredCount: Number(prevTel.answeredCount || 0),
+          totalQuestions: Number(prevTel.totalQuestions || 0),
+          remainingSeconds: prevTel.remainingSeconds !== undefined ? prevTel.remainingSeconds : null,
+          incidentCount: Number(prevTel.incidentCount || 0),
+          lastViolationReason: String(prevTel.lastViolationReason || ""),
+          lastViolationTime: String(prevTel.lastViolationTime || ""),
+          clientSeq: Number(prevTel.clientSeq || 0),
+          unlockPending: true,
+          updatedAt: Date.now()
+        };
+        cache.put(telKey, JSON.stringify(updatedTel), 21600);
+        writeLockBackupIfNeeded(studentId, prevTel, updatedTel);
       }
       return jsonResponse({
         ok: true,
@@ -556,10 +646,12 @@ function handleBulkSessionOperation(data, mode) {
     rosterSheet.getRange(2, 5, updatedCols.length, 2).setValues(updatedCols);
     try {
       const cache = CacheService.getScriptCache();
+      const props = PropertiesService.getScriptProperties();
       const cacheKeys = [];
       clearedIds.forEach((sid) => {
         cacheKeys.push(getLiveTelemetryCacheKey(sid));
         cacheKeys.push(getRemoteUnlockCacheKey(sid));
+        try { props.deleteProperty(getLockBackupPropKey(sid)); } catch (e2) {}
       });
       for (let k = 0; k < cacheKeys.length; k += 100) {
         cache.removeAll(cacheKeys.slice(k, k + 100));
@@ -644,11 +736,37 @@ function handleGetRosterStatus(data) {
     } catch (e) {}
   }
 
+  // ดึงประวัติเหตุหลุดจอจากชีต "ผลการสอบ" เพื่อใช้กับนักเรียนที่ส่งข้อสอบแล้วในรอบปัจจุบัน
+  const submittedIncidentMap = {};
+  const resSheet = ss.getSheetByName(SHEET_RESULTS);
+  if (resSheet) {
+    const resRows = resSheet.getDataRange().getValues();
+    for (let r = 1; r < resRows.length; r++) {
+      const rExamId = String(resRows[r][2] || "").trim();
+      const rStudentId = String(resRows[r][3] || "").trim();
+      if (!rExamId || !rStudentId) continue;
+      const incCount = Number(resRows[r][10] || 0);
+      const incText = String(resRows[r][11] || "").trim();
+      // เก็บแถวล่าสุดของคู่ (studentId, examId)
+      submittedIncidentMap[rStudentId + "|" + rExamId] = {
+        examId: rExamId,
+        incidentCount: incCount,
+        incidentText: incCount > 0 ? incText : ""
+      };
+    }
+  }
+
   const nowMs = Date.now();
   const list = baseStudents.map((st) => {
     const activeInfo = st.activeInfo;
     const submittedExams = st.submittedExams;
-    const rawLive = activeInfo.isOnline ? liveTelemetryMap[getLiveTelemetryCacheKey(st.studentId)] : null;
+    let rawLive = activeInfo.isOnline ? liveTelemetryMap[getLiveTelemetryCacheKey(st.studentId)] : null;
+    if (activeInfo.isOnline && !rawLive) {
+      const backup = readLockBackup(st.studentId);
+      if (backup && (!backup.sessionToken || backup.sessionToken === activeInfo.raw)) {
+        rawLive = backup;
+      }
+    }
     const isFresh = rawLive && rawLive.updatedAt && (nowMs - Number(rawLive.updatedAt) <= 90000);
     const live = rawLive ? {
       examId: rawLive.examId || activeInfo.examId || "",
@@ -663,6 +781,22 @@ function handleGetRosterStatus(data) {
       unlockPending: Boolean(rawLive.unlockPending),
       stale: !isFresh
     } : null;
+
+    // ตรวจสอบประวัติหลุดจอเฉพาะชุดข้อสอบที่ยังอยู่ใน submittedExams (หากครูล้างเซสชันเพื่อสอบซ่อมจะไม่ปนกับรอบเดิม)
+    let submittedIncident = null;
+    if (!activeInfo.isOnline && submittedExams.length > 0) {
+      const checkExamIds = examFilter !== "ALL"
+        ? (submittedExams.indexOf(examFilter) !== -1 ? [examFilter] : [])
+        : submittedExams;
+      for (let k = 0; k < checkExamIds.length; k++) {
+        const rec = submittedIncidentMap[st.studentId + "|" + checkExamIds[k]];
+        if (rec && rec.incidentCount > 0) {
+          if (!submittedIncident || rec.incidentCount >= submittedIncident.incidentCount) {
+            submittedIncident = rec;
+          }
+        }
+      }
+    }
 
     let status = "ยังไม่เข้าสอบ";
     let isOnline = false;
@@ -696,7 +830,8 @@ function handleGetRosterStatus(data) {
       submittedExams: submittedExams,
       status: status,
       isOnline: isOnline,
-      live: live
+      live: live,
+      submittedIncident: submittedIncident
     };
   });
 
@@ -1313,6 +1448,7 @@ function handleLogin(data) {
     try {
       const rRows = rosterSheet.getDataRange().getValues();
       let rowIdx = -1;
+      let reclaimingSameExam = false;
       for (let i = 1; i < rRows.length; i++) {
         if (String(rRows[i][0]).trim() === studentId) {
           rowIdx = i + 1;
@@ -1353,6 +1489,7 @@ function handleLogin(data) {
               error: "รหัสประจำตัวนี้กำลังเข้าสอบอยู่ในอุปกรณ์อื่นแล้ว ไม่อนุญาตให้ล็อกอินซ้อน (หากต้องการเปลี่ยนเครื่อง กรุณาแจ้งครูผู้คุมสอบ)"
             });
           }
+          reclaimingSameExam = Boolean(activeInfo.isOnline && (sameSession || sameDevice));
           break;
         }
       }
@@ -1360,6 +1497,9 @@ function handleLogin(data) {
       if (rowIdx > 0) {
         rosterSheet.getRange(rowIdx, 5).setValue(newToken);
         SpreadsheetApp.flush();
+        if (!reclaimingSameExam) {
+          clearLiveProctoringCache(studentId);
+        }
       } else {
         return jsonResponse({
           ok: false,

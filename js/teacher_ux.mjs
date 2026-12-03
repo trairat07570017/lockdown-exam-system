@@ -109,6 +109,29 @@ export function classifyRosterStudentState(student, examFilter = 'ALL') {
   return 'NOT_STARTED';
 }
 
+export function getRosterIncidentInfo(student) {
+  if (!student) return { count: 0, reason: '', time: '', source: 'none' };
+  if (student.isOnline && student.live) {
+    const count = Number(student.live.incidentCount || 0);
+    return {
+      count,
+      reason: String(student.live.lastViolationReason || ''),
+      time: String(student.live.lastViolationTime || ''),
+      source: count > 0 ? 'live' : 'none'
+    };
+  }
+  if (student.submittedIncident) {
+    const count = Number(student.submittedIncident.incidentCount || 0);
+    return {
+      count,
+      reason: String(student.submittedIncident.incidentText || ''),
+      time: '',
+      source: count > 0 ? 'submitted' : 'none'
+    };
+  }
+  return { count: 0, reason: '', time: '', source: 'none' };
+}
+
 export function summarizeProctoringRoster(students = [], examFilter = 'ALL') {
   const summary = {
     total: students.length,
@@ -120,17 +143,21 @@ export function summarizeProctoringRoster(students = [], examFilter = 'ALL') {
   };
   students.forEach((st) => {
     const kind = classifyRosterStudentState(st, examFilter);
+    const inc = getRosterIncidentInfo(st);
     if (kind === 'LOCKED') {
       summary.activeOnline += 1;
       summary.locked += 1;
       summary.incidentAlertCount += 1;
     } else if (kind === 'ONLINE') {
       summary.activeOnline += 1;
-      if (st?.live && Number(st.live.incidentCount || 0) > 0) {
+      if (inc.count > 0) {
         summary.incidentAlertCount += 1;
       }
     } else if (kind === 'SUBMITTED') {
       summary.submitted += 1;
+      if (inc.count > 0) {
+        summary.incidentAlertCount += 1;
+      }
     } else {
       summary.notStarted += 1;
     }
@@ -140,7 +167,7 @@ export function summarizeProctoringRoster(students = [], examFilter = 'ALL') {
 
 export function filterProctoringRoster(
   students = [],
-  { classroom = 'ALL', query = '', statusFilter = 'ALL', examFilter = 'ALL' } = {}
+  { classroom = 'ALL', query = '', statusFilter = 'ALL', examFilter = 'ALL', pinLockedFirst = true } = {}
 ) {
   const targetRoom = String(classroom || 'ALL').trim() || 'ALL';
   const targetStatus = String(statusFilter || 'ALL').trim() || 'ALL';
@@ -153,16 +180,30 @@ export function filterProctoringRoster(
     }
     if (targetStatus === 'ALL') return true;
     const kind = classifyRosterStudentState(st, examFilter);
+    const inc = getRosterIncidentInfo(st);
     if (targetStatus === 'ONLINE') return kind === 'ONLINE' || kind === 'LOCKED';
-    if (targetStatus === 'LOCKED') {
-      return kind === 'LOCKED' || (st?.isOnline && Number(st?.live?.incidentCount || 0) > 0);
+    if (targetStatus === 'LOCKED_ONLY') return kind === 'LOCKED';
+    if (targetStatus === 'INCIDENT' || targetStatus === 'LOCKED') {
+      return kind === 'LOCKED' || inc.count > 0;
     }
     if (targetStatus === 'SUBMITTED') return kind === 'SUBMITTED';
     if (targetStatus === 'NOT_STARTED') return kind === 'NOT_STARTED';
     return true;
   });
 
-  return sortRosterByStudentNumber(filtered);
+  const sorted = sortRosterByStudentNumber(filtered);
+  if (!pinLockedFirst) return sorted;
+
+  const lockedRows = [];
+  const otherRows = [];
+  sorted.forEach((st) => {
+    if (classifyRosterStudentState(st, examFilter) === 'LOCKED') {
+      lockedRows.push(st);
+    } else {
+      otherRows.push(st);
+    }
+  });
+  return [...lockedRows, ...otherRows];
 }
 
 export function formatRemainingClock(seconds) {

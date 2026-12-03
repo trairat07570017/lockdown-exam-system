@@ -889,7 +889,16 @@
       applyPrivacyBlur(false);
     }
 
-    async function checkSessionNow() {
+    let sessionSeqCounter = 0;
+    let lastSessionSeq = 0;
+    function nextSessionSeq() {
+      sessionSeqCounter = (sessionSeqCounter + 1) % 1000;
+      const candidate = Date.now() * 1000 + sessionSeqCounter;
+      lastSessionSeq = candidate > lastSessionSeq ? candidate : lastSessionSeq + 1;
+      return lastSessionSeq;
+    }
+
+    async function checkSessionNow({ urgent = false } = {}) {
       if (isSubmitting || isForceRedirecting || !engine) return;
       const st = engine.getState();
       if (!['AGREEMENT', 'ACTIVE', 'LOCKED', 'SUBMITTED'].includes(st.phase)) return;
@@ -907,7 +916,9 @@
           remainingSeconds: st.remainingSeconds,
           incidentCount: Array.isArray(st.incidentLogs) ? st.incidentLogs.length : 0,
           lastViolationReason: st.lastViolationReason || '',
-          lastViolationTime: st.lastViolationTime || ''
+          lastViolationTime: st.lastViolationTime || '',
+          clientSeq: nextSessionSeq(),
+          urgent
         });
         if (res && res.code === 'FORCE_LOGOUT') {
           performForceLogoutRedirect(res.error);
@@ -1500,7 +1511,7 @@
       if (engine.handleViolation(reason)) {
         applyPrivacyBlur(true);
         showLockoutModal(engine.getState());
-        checkSessionNow();
+        checkSessionNow({ urgent: true });
       }
     }
 
@@ -1526,6 +1537,7 @@
       const res = await engine.unlockWithPin(document.getElementById('master-pin-input').value);
       if (res.ok) {
         applyUnlockedUiReset();
+        checkSessionNow({ urgent: true });
       } else {
         pinErrEl.innerText = '❌ รหัสปลดล็อกไม่ถูกต้อง';
         pinErrEl.classList.remove('hidden');
