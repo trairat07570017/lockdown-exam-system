@@ -88,12 +88,25 @@ function initialSetup() {
       "คำตอบ JSON",
       "ภาพลายมือ JSON (File IDs)",
       "Rubric คะแนน JSON",
-      "ความเห็นครู"
+      "ความเห็นครู",
+      "เส้นปากกาแดง JSON"
     ];
     resSheet.appendRow(headers);
     resSheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#f1f5f9");
     resSheet.setFrozenRows(1);
+  } else {
+    ensureResultsRedPenColumn(resSheet);
   }
+}
+
+function ensureResultsRedPenColumn(resSheet) {
+  if (!resSheet) return;
+  const lastCol = Math.max(17, resSheet.getLastColumn());
+  const headerVal = String(resSheet.getRange(1, 18).getValue() || "").trim();
+  if (!headerVal) {
+    resSheet.getRange(1, 18).setValue("เส้นปากกาแดง JSON").setFontWeight("bold").setBackground("#f1f5f9");
+  }
+  return lastCol;
 }
 
 function jsonResponse(obj) {
@@ -121,6 +134,7 @@ function doPost(e) {
     if (action === "saveExamSet") return handleSaveExamSet(data);
     if (action === "studentLogout") return handleStudentLogout(data);
     if (action === "checkSession") return handleCheckSession(data);
+    if (action === "remoteUnlockStudent") return handleRemoteUnlockStudent(data);
     if (action === "forceLogoutStudent") return handleForceLogoutStudent(data);
     if (action === "forceLogoutAll") return handleBulkSessionOperation(data, "FORCE_LOGOUT_ACTIVE");
     if (action === "resetAllSessions") return handleBulkSessionOperation(data, "RESET_ALL");
@@ -302,6 +316,7 @@ function handleResetStudentSession(data) {
       }
 
       const scopeMsg = targetExamId === "ALL" ? "ทุกชุดข้อสอบ" : `ชุด ${targetExamId}`;
+      clearLiveProctoringCache(studentId);
       return jsonResponse({
         ok: true,
         message: `รีเซ็ตเซสชันของนักเรียนรหัส ${studentId} (${scopeMsg}) สำเร็จ สามารถเข้าสอบใหม่ได้แล้ว`
@@ -318,6 +333,23 @@ function handleStudentLogout(data) {
     code: "STUDENT_LOGOUT_FORBIDDEN",
     error: "ไม่อนุญาตให้นักเรียนออกจากระบบด้วยตนเอง กรุณาติดต่อครูผู้คุมสอบเพื่อสั่งล็อกเอาต์"
   });
+}
+
+function getLiveTelemetryCacheKey(studentId) {
+  return "live_telemetry_" + String(studentId || "").trim();
+}
+
+function getRemoteUnlockCacheKey(studentId) {
+  return "remote_unlock_" + String(studentId || "").trim();
+}
+
+function clearLiveProctoringCache(studentId) {
+  const sid = String(studentId || "").trim();
+  if (!sid) return;
+  try {
+    const cache = CacheService.getScriptCache();
+    cache.removeAll([getLiveTelemetryCacheKey(sid), getRemoteUnlockCacheKey(sid)]);
+  } catch (e) {}
 }
 
 function handleCheckSession(data) {
@@ -353,10 +385,84 @@ function handleCheckSession(data) {
           error: "เซสชันของคุณสิ้นสุดลงแล้ว หรือครูผู้คุมสอบได้สั่งให้ออกจากระบบ"
         });
       }
-      return jsonResponse({ ok: true, active: true });
+
+      let remoteUnlock = false;
+      let effectivePhase = phase || "ACTIVE";
+      try {
+        const cache = CacheService.getScriptCache();
+        const unlockKey = getRemoteUnlockCacheKey(studentId);
+        const unlockRaw = cache.get(unlockKey);
+        if (unlockRaw) {
+          const unlockObj = safeJsonParse(unlockRaw, {});
+          if (!unlockObj.sessionToken || unlockObj.sessionToken === sessionToken) {
+            cache.remove(unlockKey);
+            remoteUnlock = true;
+            if (effectivePhase === "LOCKED") {
+              effectivePhase = "ACTIVE";
+            }
+          }
+        }
+
+        const telemetryPayload = {
+          examId: examId,
+          phase: effectivePhase,
+          answeredCount: Number(data.answeredCount || 0),
+          totalQuestions: Number(data.totalQuestions || 0),
+          remainingSeconds: data.remainingSeconds !== undefined && data.remainingSeconds !== null ? Number(data.remainingSeconds) : null,
+          incidentCount: Number(data.incidentCount || 0),
+          lastViolationReason: String(data.lastViolationReason || ""),
+          lastViolationTime: String(data.lastViolationTime || ""),
+          updatedAt: Date.now()
+        };
+        cache.put(getLiveTelemetryCacheKey(studentId), JSON.stringify(telemetryPayload), 21600);
+      } catch (e) {}
+
+      return jsonResponse({ ok: true, active: true, remoteUnlock: remoteUnlock });
     }
   }
   return jsonResponse({ ok: true, active: true });
+}
+
+function handleRemoteUnlockStudent(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const auth = verifyTeacherAccess(ss, data.teacherPin);
+  if (!auth.ok) return jsonResponse(auth);
+
+  const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!rosterSheet) return jsonResponse({ ok: false, error: "ไม่พบชีตรายชื่อนักเรียน" });
+
+  const studentId = String(data.studentId || "").trim();
+  if (!studentId) return jsonResponse({ ok: false, error: "ไม่ระบุรหัสประจำตัวนักเรียน" });
+
+  const rRows = rosterSheet.getDataRange().getValues();
+  for (let i = 1; i < rRows.length; i++) {
+    if (String(rRows[i][0]).trim() === studentId) {
+      const rawToken = String(rRows[i][4] || "").trim();
+      const activeInfo = parseActiveSessionToken(rawToken);
+      if (!activeInfo.isOnline) {
+        return jsonResponse({ ok: false, error: "นักเรียนรหัส " + studentId + " ไม่ได้อยู่ในสถานะกำลังสอบ" });
+      }
+      const cache = CacheService.getScriptCache();
+      cache.put(
+        getRemoteUnlockCacheKey(studentId),
+        JSON.stringify({ sessionToken: rawToken, unlockedAt: Date.now() }),
+        300
+      );
+      const telKey = getLiveTelemetryCacheKey(studentId);
+      const existingTel = safeJsonParse(cache.get(telKey), null);
+      if (existingTel) {
+        existingTel.phase = "ACTIVE";
+        existingTel.unlockPending = true;
+        existingTel.updatedAt = Date.now();
+        cache.put(telKey, JSON.stringify(existingTel), 21600);
+      }
+      return jsonResponse({
+        ok: true,
+        message: `ส่งคำสั่งปลดล็อกหน้าจอสอบทางไกลให้นักเรียนรหัส ${studentId} แล้ว (จะมีผลใน ~10 วินาที)`
+      });
+    }
+  }
+  return jsonResponse({ ok: false, error: "ไม่พบรหัสประจำตัว " + studentId + " ในรายชื่อนักเรียน" });
 }
 
 function handleForceLogoutStudent(data) {
@@ -372,6 +478,7 @@ function handleForceLogoutStudent(data) {
   for (let i = 1; i < rRows.length; i++) {
     if (String(rRows[i][0]).trim() === studentId) {
       rosterSheet.getRange(i + 1, 5).setValue(""); // ล้าง token ให้ว่างเพื่อเตะนักเรียนออกจากระบบ
+      clearLiveProctoringCache(studentId);
       return jsonResponse({ ok: true, message: `สั่งให้ออกจากระบบ (Force Logout) นักเรียนรหัส ${studentId} เรียบร้อยแล้ว` });
     }
   }
@@ -399,6 +506,7 @@ function handleBulkSessionOperation(data, mode) {
   }
 
   let affectedCount = 0;
+  const clearedIds = [];
   for (let i = 1; i < rRows.length; i++) {
     const sId = String(rRows[i][0] || "").trim();
     if (!sId) continue;
@@ -415,6 +523,7 @@ function handleBulkSessionOperation(data, mode) {
       if (activeInfo.isOnline && (examFilter === "ALL" || !activeInfo.examId || activeInfo.examId === examFilter)) {
         rRows[i][4] = "";
         affectedCount++;
+        clearedIds.push(sId);
       }
     } else if (mode === "RESET_ALL") {
       let changed = false;
@@ -435,13 +544,27 @@ function handleBulkSessionOperation(data, mode) {
           changed = true;
         }
       }
-      if (changed) affectedCount++;
+      if (changed) {
+        affectedCount++;
+        clearedIds.push(sId);
+      }
     }
   }
 
   if (affectedCount > 0) {
     const updatedCols = rRows.slice(1).map(row => [row[4] || "", row[5] || ""]);
     rosterSheet.getRange(2, 5, updatedCols.length, 2).setValues(updatedCols);
+    try {
+      const cache = CacheService.getScriptCache();
+      const cacheKeys = [];
+      clearedIds.forEach((sid) => {
+        cacheKeys.push(getLiveTelemetryCacheKey(sid));
+        cacheKeys.push(getRemoteUnlockCacheKey(sid));
+      });
+      for (let k = 0; k < cacheKeys.length; k += 100) {
+        cache.removeAll(cacheKeys.slice(k, k + 100));
+      }
+    } catch (e) {}
   }
 
   const scopeLabel = roomFilter && roomFilter !== "ALL" ? `ห้อง ${roomFilter}` : "ทั้งหมดทั้งชีต";
@@ -463,27 +586,98 @@ function handleGetRosterStatus(data) {
   if (!rosterSheet) return jsonResponse({ ok: true, students: [] });
 
   const examFilter = String(data.examId || "ALL").trim() || "ALL";
+  const scopeByExamRooms = data.scopeByExamRooms !== false;
+  let allowedRoomsForExam = ["ALL"];
+  if (examFilter !== "ALL" && scopeByExamRooms) {
+    const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+    if (cfgSheet) {
+      const cRows = cfgSheet.getDataRange().getValues();
+      for (let c = 1; c < cRows.length; c++) {
+        if (String(cRows[c][0] || "").trim() === examFilter) {
+          allowedRoomsForExam = parseAllowedRooms(cRows[c][8]);
+          break;
+        }
+      }
+    }
+  }
+
   const rRows = rosterSheet.getDataRange().getValues();
-  const list = [];
+  const baseStudents = [];
+  const telemetryKeys = [];
   for (let i = 1; i < rRows.length; i++) {
     const sId = String(rRows[i][0] || "").trim();
     if (!sId) continue;
     const rawClassroom = String(rRows[i][2] || "");
+    const roomName = extractRoomName(rawClassroom);
+    if (examFilter !== "ALL" && scopeByExamRooms && !isRoomAllowed(allowedRoomsForExam, roomName)) {
+      continue;
+    }
     const activeInfo = parseActiveSessionToken(rRows[i][4]);
     const submittedExams = parseSubmittedExamIds(rRows[i][5]);
+
+    baseStudents.push({
+      studentId: sId,
+      name: String(rRows[i][1] || ""),
+      classroom: rawClassroom,
+      roomName: roomName,
+      activeInfo: activeInfo,
+      submittedExams: submittedExams
+    });
+    if (activeInfo.isOnline) {
+      telemetryKeys.push(getLiveTelemetryCacheKey(sId));
+    }
+  }
+
+  const liveTelemetryMap = {};
+  if (telemetryKeys.length > 0) {
+    try {
+      const cache = CacheService.getScriptCache();
+      for (let idx = 0; idx < telemetryKeys.length; idx += 100) {
+        const chunk = telemetryKeys.slice(idx, idx + 100);
+        const batch = cache.getAll(chunk);
+        for (let k in batch) {
+          if (batch[k]) {
+            liveTelemetryMap[k] = safeJsonParse(batch[k], null);
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  const nowMs = Date.now();
+  const list = baseStudents.map((st) => {
+    const activeInfo = st.activeInfo;
+    const submittedExams = st.submittedExams;
+    const rawLive = activeInfo.isOnline ? liveTelemetryMap[getLiveTelemetryCacheKey(st.studentId)] : null;
+    const isFresh = rawLive && rawLive.updatedAt && (nowMs - Number(rawLive.updatedAt) <= 90000);
+    const live = rawLive ? {
+      examId: rawLive.examId || activeInfo.examId || "",
+      phase: rawLive.phase || "ACTIVE",
+      answeredCount: Number(rawLive.answeredCount || 0),
+      totalQuestions: Number(rawLive.totalQuestions || 0),
+      remainingSeconds: rawLive.remainingSeconds !== undefined && rawLive.remainingSeconds !== null ? Number(rawLive.remainingSeconds) : null,
+      incidentCount: Number(rawLive.incidentCount || 0),
+      lastViolationReason: String(rawLive.lastViolationReason || ""),
+      lastViolationTime: String(rawLive.lastViolationTime || ""),
+      updatedAt: Number(rawLive.updatedAt || 0),
+      unlockPending: Boolean(rawLive.unlockPending),
+      stale: !isFresh
+    } : null;
 
     let status = "ยังไม่เข้าสอบ";
     let isOnline = false;
     if (examFilter === "ALL") {
       if (activeInfo.isOnline) {
-        status = activeInfo.examId ? `กำลังสอบ (${activeInfo.examId})` : "กำลังสอบอยู่";
+        status = (live && live.phase === "LOCKED")
+          ? `ถูกล็อกหน้าจอ (${live.examId || activeInfo.examId || "สอบ"})`
+          : (activeInfo.examId ? `กำลังสอบ (${activeInfo.examId})` : "กำลังสอบอยู่");
         isOnline = true;
       } else if (submittedExams.length > 0) {
         status = `ส่งแล้ว (${submittedExams.join(", ")})`;
       }
     } else {
       if (activeInfo.isOnline && (!activeInfo.examId || activeInfo.examId === examFilter)) {
-        status = "กำลังสอบอยู่";
+        status = (live && live.phase === "LOCKED") ? "ถูกล็อกหน้าจอ" : "กำลังสอบอยู่";
         isOnline = true;
       } else if (activeInfo.isOnline && activeInfo.examId !== examFilter) {
         status = `กำลังสอบชุดอื่น (${activeInfo.examId})`;
@@ -493,18 +687,20 @@ function handleGetRosterStatus(data) {
       }
     }
 
-    list.push({
-      studentId: sId,
-      name: String(rRows[i][1] || ""),
-      classroom: rawClassroom,
-      roomName: extractRoomName(rawClassroom),
+    return {
+      studentId: st.studentId,
+      name: st.name,
+      classroom: st.classroom,
+      roomName: st.roomName,
       activeExamId: activeInfo.examId,
       submittedExams: submittedExams,
       status: status,
-      isOnline: isOnline
-    });
-  }
-  return jsonResponse({ ok: true, students: list });
+      isOnline: isOnline,
+      live: live
+    };
+  });
+
+  return jsonResponse({ ok: true, students: list, serverTime: nowMs });
 }
 
 function ensureConfigColumns(cfgSheet) {
@@ -1325,8 +1521,11 @@ function handleSubmitExam(data) {
       JSON.stringify(data.answers || {}),
       JSON.stringify(imageFileIds),
       "{}",
-      ""
+      "",
+      "{}"
     ]);
+
+    clearLiveProctoringCache(studentId);
 
     if (rosterSheet && studentId) {
       const rRows3 = rosterSheet.getDataRange().getValues();
@@ -1405,7 +1604,8 @@ function handleGetSubmissions(data) {
       imageFileIds: fileIdsMap,
       canvasImages: canvasImagesBase64,
       rubricScores: safeJsonParse(row[15], {}),
-      teacherComment: String(row[16] || "")
+      teacherComment: String(row[16] || ""),
+      redPenStrokes: safeJsonParse(row[17], {})
     });
   }
 
@@ -1481,14 +1681,18 @@ function handleSaveGrade(data) {
   const mcqScore = Number(rows[targetRow - 1][6] || 0);
   const totalScore = mcqScore + constructedSum;
 
-  // อัปเดตคะแนนในชีต
+  // อัปเดตคะแนนและเส้นปากกาแดงเวกเตอร์ในชีต
+  ensureResultsRedPenColumn(resSheet);
   resSheet.getRange(targetRow, 8).setValue(constructedSum);
   resSheet.getRange(targetRow, 9).setValue(totalScore);
   resSheet.getRange(targetRow, 10).setValue("GRADED");
   resSheet.getRange(targetRow, 16).setValue(JSON.stringify(rubricScores));
   resSheet.getRange(targetRow, 17).setValue(String(data.teacherComment || ""));
+  if (data.redPenStrokes !== undefined) {
+    resSheet.getRange(targetRow, 18).setValue(JSON.stringify(data.redPenStrokes || {}));
+  }
 
-  // บันทึกภาพที่ครูตรวจปากกาแดงแล้วลง Drive (ถ้ามี)
+  // บันทึกภาพที่ครูตรวจปากกาแดงแล้วลง Drive (เขียนทับไฟล์ชื่อเดิม ไม่สร้างซ้ำ)
   const annotatedImages = data.annotatedImages || {};
   const folderUrl = String(rows[targetRow - 1][12] || "");
   if (folderUrl && Object.keys(annotatedImages).length > 0) {
@@ -1498,10 +1702,15 @@ function handleSaveGrade(data) {
         const folder = DriveApp.getFolderById(folderIdMatch[0]);
         for (let qIdx in annotatedImages) {
           const dataUrl = annotatedImages[qIdx];
+          const fileName = `ตรวจแล้ว_ข้อ_${parseInt(qIdx, 10) + 1}.png`;
+          const existing = folder.getFilesByName(fileName);
+          while (existing.hasNext()) {
+            try { existing.next().setTrashed(true); } catch (trashErr) {}
+          }
           if (dataUrl && dataUrl.indexOf("data:image/png;base64,") === 0) {
             const base64Data = dataUrl.split(",")[1];
             const decoded = Utilities.base64Decode(base64Data);
-            const blob = Utilities.newBlob(decoded, "image/png", `ตรวจแล้ว_ข้อ_${parseInt(qIdx, 10) + 1}.png`);
+            const blob = Utilities.newBlob(decoded, "image/png", fileName);
             folder.createFile(blob);
           }
         }

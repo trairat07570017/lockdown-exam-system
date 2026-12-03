@@ -455,10 +455,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261202-3';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261202-3';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261202-3';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261202-3';
+    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261203-1';
+    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261203-1';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-1';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261203-1';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -823,21 +823,64 @@
       location.replace(`${location.pathname}?kicked=${msg}`);
     }
 
+    function computeLiveProgressCounts(st) {
+      const questions = (currentExamSet && Array.isArray(currentExamSet.questions)) ? currentExamSet.questions : [];
+      let answeredCount = 0;
+      questions.forEach((_, i) => {
+        const ans = st.answers && st.answers[i];
+        if (ans && (ans.choiceId || (ans.textValue && ans.textValue.trim() !== ''))) {
+          answeredCount++;
+        }
+      });
+      return { answeredCount, totalQuestions: questions.length };
+    }
+
+    function applyUnlockedUiReset() {
+      focusGuard.reset();
+      viewportGuard.reset();
+      blurReasons.focus = false;
+      blurReasons.viewport = false;
+      resetViewportBaseline();
+      document.getElementById('lockout-modal').classList.add('hidden');
+      applyPrivacyBlur(false);
+    }
+
     async function checkSessionNow() {
       if (isSubmitting || isForceRedirecting || !engine) return;
       const st = engine.getState();
       if (!['AGREEMENT', 'ACTIVE', 'LOCKED', 'SUBMITTED'].includes(st.phase)) return;
       if (!st.student || !st.student.id) return;
       if (st.phase !== 'SUBMITTED' && !st.sessionToken) return;
+      const progress = computeLiveProgressCounts(st);
       try {
         const res = await transport.checkSession({
           studentId: st.student.id,
           sessionToken: st.sessionToken || '',
           phase: st.phase,
-          examId: st.examId || ''
+          examId: st.examId || '',
+          answeredCount: progress.answeredCount,
+          totalQuestions: progress.totalQuestions,
+          remainingSeconds: st.remainingSeconds,
+          incidentCount: Array.isArray(st.incidentLogs) ? st.incidentLogs.length : 0,
+          lastViolationReason: st.lastViolationReason || '',
+          lastViolationTime: st.lastViolationTime || ''
         });
         if (res && res.code === 'FORCE_LOGOUT') {
           performForceLogoutRedirect(res.error);
+          return;
+        }
+        if (res && res.remoteUnlock && engine.getState().phase === 'LOCKED') {
+          const vp = runViewportCheck();
+          if (vp.violation) {
+            const pinErrEl = document.getElementById('pin-error-msg');
+            if (pinErrEl) {
+              pinErrEl.innerText = '🔓 ครูส่งคำสั่งปลดล็อกทางไกลแล้ว กรุณาปิดโหมดแบ่งครึ่งจอ (Split View) ให้เต็มจอ';
+              pinErrEl.classList.remove('hidden');
+            }
+            return;
+          }
+          engine.remoteUnlock();
+          applyUnlockedUiReset();
         }
       } catch (e) {
         // Ignore transient network ping issues
@@ -1413,6 +1456,7 @@
       if (engine.handleViolation(reason)) {
         applyPrivacyBlur(true);
         showLockoutModal(engine.getState());
+        checkSessionNow();
       }
     }
 
@@ -1437,13 +1481,7 @@
       }
       const res = await engine.unlockWithPin(document.getElementById('master-pin-input').value);
       if (res.ok) {
-        focusGuard.reset();
-        viewportGuard.reset();
-        blurReasons.focus = false;
-        blurReasons.viewport = false;
-        resetViewportBaseline();
-        document.getElementById('lockout-modal').classList.add('hidden');
-        applyPrivacyBlur(false);
+        applyUnlockedUiReset();
       } else {
         pinErrEl.innerText = '❌ รหัสปลดล็อกไม่ถูกต้อง';
         pinErrEl.classList.remove('hidden');

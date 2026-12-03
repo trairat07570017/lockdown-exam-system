@@ -9,6 +9,8 @@ import { gradeExamSubmission } from './exam_scoring.mjs';
 const DEMO_SUBMISSIONS_KEY = 'lockdown_exam_demo_submissions_v1';
 const DEMO_TOKENS_KEY = 'lockdown_exam_demo_tokens_v1';
 const DEMO_SUBMITTED_EXAMS_KEY = 'lockdown_exam_demo_submitted_exams_v1';
+const DEMO_LIVE_TELEMETRY_KEY = 'lockdown_exam_demo_live_telemetry_v1';
+const DEMO_REMOTE_UNLOCK_KEY = 'lockdown_exam_demo_remote_unlock_v1';
 const GAS_URL_CONFIG_KEY = 'lockdown_exam_gas_url';
 const DEVICE_ID_STORAGE_KEY = 'lockdown_exam_device_id';
 
@@ -111,6 +113,34 @@ export function createGasTransport({
   function saveDemoTokens(tokens) {
     if (!storage) return;
     storage.setItem(DEMO_TOKENS_KEY, JSON.stringify(tokens));
+  }
+
+  function loadDemoLiveTelemetry() {
+    if (!storage) return {};
+    try {
+      return JSON.parse(storage.getItem(DEMO_LIVE_TELEMETRY_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  function saveDemoLiveTelemetry(map) {
+    if (!storage) return;
+    storage.setItem(DEMO_LIVE_TELEMETRY_KEY, JSON.stringify(map));
+  }
+
+  function loadDemoRemoteUnlocks() {
+    if (!storage) return {};
+    try {
+      return JSON.parse(storage.getItem(DEMO_REMOTE_UNLOCK_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  function saveDemoRemoteUnlocks(map) {
+    if (!storage) return;
+    storage.setItem(DEMO_REMOTE_UNLOCK_KEY, JSON.stringify(map));
   }
 
   function loadDemoSubmittedExams() {
@@ -392,6 +422,7 @@ export function createGasTransport({
         incidentLogs: payload.incidentLogs || [],
         canvasImages: payload.canvasImages || {},
         annotatedImages: {},
+        redPenStrokes: {},
         rubricScores: {},
         teacherComment: '',
         mcqScore: grading.mcqScore,
@@ -439,9 +470,32 @@ export function createGasTransport({
       };
     },
 
-    async checkSession({ studentId, sessionToken, phase = '', examId = '' }) {
+    async checkSession({
+      studentId,
+      sessionToken,
+      phase = '',
+      examId = '',
+      answeredCount = 0,
+      totalQuestions = 0,
+      remainingSeconds = null,
+      incidentCount = 0,
+      lastViolationReason = '',
+      lastViolationTime = ''
+    }) {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'checkSession', studentId, sessionToken, phase, examId });
+        return await postToGas({
+          action: 'checkSession',
+          studentId,
+          sessionToken,
+          phase,
+          examId,
+          answeredCount,
+          totalQuestions,
+          remainingSeconds,
+          incidentCount,
+          lastViolationReason,
+          lastViolationTime
+        });
       }
       const tokens = loadDemoTokens();
       if (phase === 'SUBMITTED') {
@@ -455,7 +509,50 @@ export function createGasTransport({
       if (!tokens[studentId] || tokens[studentId] !== sessionToken) {
         return { ok: false, code: 'FORCE_LOGOUT', error: 'เซสชันสิ้นสุดลงแล้ว' };
       }
-      return { ok: true, active: true };
+      const unlocks = loadDemoRemoteUnlocks();
+      let remoteUnlock = false;
+      let effectivePhase = phase || 'ACTIVE';
+      if (unlocks[studentId] && (!unlocks[studentId].sessionToken || unlocks[studentId].sessionToken === sessionToken)) {
+        delete unlocks[studentId];
+        saveDemoRemoteUnlocks(unlocks);
+        remoteUnlock = true;
+        if (effectivePhase === 'LOCKED') effectivePhase = 'ACTIVE';
+      }
+      const telemetryMap = loadDemoLiveTelemetry();
+      telemetryMap[studentId] = {
+        examId,
+        phase: effectivePhase,
+        answeredCount: Number(answeredCount || 0),
+        totalQuestions: Number(totalQuestions || 0),
+        remainingSeconds: remainingSeconds !== null && remainingSeconds !== undefined ? Number(remainingSeconds) : null,
+        incidentCount: Number(incidentCount || 0),
+        lastViolationReason: String(lastViolationReason || ''),
+        lastViolationTime: String(lastViolationTime || ''),
+        updatedAt: Date.now()
+      };
+      saveDemoLiveTelemetry(telemetryMap);
+      return { ok: true, active: true, remoteUnlock };
+    },
+
+    async remoteUnlockStudent({ studentId, teacherPin = '' }) {
+      if (gasUrl && fetcher) {
+        return await postToGas({ action: 'remoteUnlockStudent', studentId, teacherPin });
+      }
+      const tokens = loadDemoTokens();
+      if (!tokens[studentId]) {
+        return { ok: false, error: `นักเรียนรหัส ${studentId} ไม่ได้อยู่ในสถานะกำลังสอบ` };
+      }
+      const unlocks = loadDemoRemoteUnlocks();
+      unlocks[studentId] = { sessionToken: tokens[studentId], unlockedAt: Date.now() };
+      saveDemoRemoteUnlocks(unlocks);
+      const telemetryMap = loadDemoLiveTelemetry();
+      if (telemetryMap[studentId]) {
+        telemetryMap[studentId].phase = 'ACTIVE';
+        telemetryMap[studentId].unlockPending = true;
+        telemetryMap[studentId].updatedAt = Date.now();
+        saveDemoLiveTelemetry(telemetryMap);
+      }
+      return { ok: true, message: `ส่งคำสั่งปลดล็อกหน้าจอสอบทางไกลให้นักเรียนรหัส ${studentId} แล้ว` };
     },
 
     async forceLogoutStudent({ studentId, teacherPin = '' }) {
@@ -524,27 +621,31 @@ export function createGasTransport({
       return { ok: true, affectedCount: affected, message: `ล้างเซสชันทั้งหมดเรียบร้อยแล้ว (${affected} คน)` };
     },
 
-    async getRosterStatus(teacherPin = '', examId = 'ALL') {
+    async getRosterStatus(teacherPin = '', examId = 'ALL', { scopeByExamRooms = true } = {}) {
       if (gasUrl && fetcher) {
-        return await postToGas({ action: 'getRosterStatus', teacherPin, examId });
+        return await postToGas({ action: 'getRosterStatus', teacherPin, examId, scopeByExamRooms });
       }
       const tokens = loadDemoTokens();
       const submittedMap = loadDemoSubmittedExams();
+      const telemetryMap = loadDemoLiveTelemetry();
       const mapDemo = (id, name, classroom, roomName) => {
         const activeInfo = parseDemoToken(tokens[id]);
         const submittedExams = submittedMap[id] || [];
+        const live = activeInfo.isOnline ? (telemetryMap[id] || null) : null;
         let status = 'ยังไม่เข้าสอบ';
         let isOnline = false;
         if (examId === 'ALL') {
           if (activeInfo.isOnline) {
-            status = activeInfo.examId ? `กำลังสอบ (${activeInfo.examId})` : 'กำลังสอบอยู่';
+            status = (live && live.phase === 'LOCKED')
+              ? `ถูกล็อกหน้าจอ (${live.examId || activeInfo.examId || 'สอบ'})`
+              : (activeInfo.examId ? `กำลังสอบ (${activeInfo.examId})` : 'กำลังสอบอยู่');
             isOnline = true;
           } else if (submittedExams.length > 0) {
             status = `ส่งแล้ว (${submittedExams.join(', ')})`;
           }
         } else {
           if (activeInfo.isOnline && (!activeInfo.examId || activeInfo.examId === examId)) {
-            status = 'กำลังสอบอยู่';
+            status = (live && live.phase === 'LOCKED') ? 'ถูกล็อกหน้าจอ' : 'กำลังสอบอยู่';
             isOnline = true;
           } else if (activeInfo.isOnline && activeInfo.examId !== examId) {
             status = `กำลังสอบชุดอื่น (${activeInfo.examId})`;
@@ -553,7 +654,7 @@ export function createGasTransport({
             status = 'ส่งข้อสอบแล้ว';
           }
         }
-        return { studentId: id, name, classroom, roomName, activeExamId: activeInfo.examId, submittedExams, status, isOnline };
+        return { studentId: id, name, classroom, roomName, activeExamId: activeInfo.examId, submittedExams, status, isOnline, live };
       };
       return {
         ok: true,
@@ -620,7 +721,7 @@ export function createGasTransport({
       return { ok: true, demoMode: true, submissionId, canvasImages: filtered };
     },
 
-    async saveGrade({ submissionId, rubricScores, teacherComment, annotatedImages, examId, teacherPin = '' }) {
+    async saveGrade({ submissionId, rubricScores, teacherComment, annotatedImages, redPenStrokes, examId, teacherPin = '' }) {
       if (gasUrl && fetcher) {
         return await postToGas({
           action: 'saveGrade',
@@ -629,6 +730,7 @@ export function createGasTransport({
           rubricScores,
           teacherComment,
           annotatedImages,
+          redPenStrokes,
           teacherPin
         });
       }
@@ -647,7 +749,17 @@ export function createGasTransport({
 
       sub.rubricScores = rubricScores;
       sub.teacherComment = teacherComment || '';
-      sub.annotatedImages = { ...(sub.annotatedImages || {}), ...(annotatedImages || {}) };
+      if (annotatedImages && typeof annotatedImages === 'object') {
+        const nextAnnotated = { ...(sub.annotatedImages || {}) };
+        for (const k of Object.keys(annotatedImages)) {
+          if (annotatedImages[k] === null) delete nextAnnotated[k];
+          else nextAnnotated[k] = annotatedImages[k];
+        }
+        sub.annotatedImages = nextAnnotated;
+      }
+      if (redPenStrokes !== undefined) {
+        sub.redPenStrokes = redPenStrokes;
+      }
       sub.constructedScore = updatedGrade.constructedScore;
       sub.totalScore = updatedGrade.totalScore;
       sub.gradingStatus = 'GRADED';

@@ -178,6 +178,13 @@ export function createExamEngine({
     return { ok: true };
   }
 
+  function remoteUnlock() {
+    if (state.phase !== 'LOCKED') return { ok: true, alreadyActive: true };
+    state.phase = 'ACTIVE';
+    persist();
+    return { ok: true, remoteUnlocked: true };
+  }
+
   function setCurrentQuestion(index) {
     if (index < 0) return;
     state.currentQIndex = index;
@@ -275,6 +282,7 @@ export function createExamEngine({
     startExam,
     handleViolation,
     unlockWithPin,
+    remoteUnlock,
     setCurrentQuestion,
     recordAnswer,
     recordStrokes,

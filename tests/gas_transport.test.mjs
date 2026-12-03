@@ -462,3 +462,101 @@ test('postToGas aborts hung requests after timeoutMs with clear Thai error', asy
     /หมดเวลา/
   );
 });
+
+test('live proctoring telemetry, remoteUnlockStudent, and redPenStrokes persistence in demo mode', async () => {
+  const storage = createFakeStorage();
+  const examSets = {
+    quiz_m4_1: {
+      id: 'quiz_m4_1',
+      title: 'Quiz 1',
+      questions: [
+        { id: 1, type: 'constructed', points: 5, promptHtml: 'Show work', requiresCanvas: true }
+      ]
+    }
+  };
+  const transport = createGasTransport({ examSets, storage });
+
+  const loginRes = await transport.login({
+    examId: 'quiz_m4_1',
+    studentId: '40125',
+    examPin: '1234',
+    studentName: 'สมชาย รักเรียน',
+    classroom: 'ม.4/1 เลขที่ 1'
+  });
+  assert.equal(loginRes.ok, true);
+
+  // Student heartbeat sends LOCKED telemetry
+  const hb1 = await transport.checkSession({
+    studentId: '40125',
+    sessionToken: loginRes.sessionToken,
+    phase: 'LOCKED',
+    examId: 'quiz_m4_1',
+    answeredCount: 1,
+    totalQuestions: 1,
+    remainingSeconds: 1800,
+    incidentCount: 1,
+    lastViolationReason: 'สลับแท็บ',
+    lastViolationTime: '10:15:00'
+  });
+  assert.equal(hb1.ok, true);
+  assert.equal(hb1.remoteUnlock, false);
+
+  const roster1 = await transport.getRosterStatus('T_PIN', 'quiz_m4_1');
+  const somchai = roster1.students.find((s) => s.studentId === '40125');
+  assert.equal(somchai.isOnline, true);
+  assert.equal(somchai.live.phase, 'LOCKED');
+  assert.equal(somchai.live.answeredCount, 1);
+  assert.equal(somchai.live.remainingSeconds, 1800);
+
+  // Teacher triggers remote unlock
+  const unlockCmd = await transport.remoteUnlockStudent({ studentId: '40125', teacherPin: 'T_PIN' });
+  assert.equal(unlockCmd.ok, true);
+
+  // Next student heartbeat receives remoteUnlock: true once and clears the flag
+  const hb2 = await transport.checkSession({
+    studentId: '40125',
+    sessionToken: loginRes.sessionToken,
+    phase: 'LOCKED',
+    examId: 'quiz_m4_1',
+    answeredCount: 1,
+    totalQuestions: 1,
+    remainingSeconds: 1790,
+    incidentCount: 1
+  });
+  assert.equal(hb2.ok, true);
+  assert.equal(hb2.remoteUnlock, true);
+
+  const hb3 = await transport.checkSession({
+    studentId: '40125',
+    sessionToken: loginRes.sessionToken,
+    phase: 'ACTIVE',
+    examId: 'quiz_m4_1',
+    answeredCount: 1,
+    totalQuestions: 1,
+    remainingSeconds: 1780,
+    incidentCount: 1
+  });
+  assert.equal(hb3.remoteUnlock, false);
+
+  // Submission + saveGrade persists vector redPenStrokes
+  const sub = await transport.submitExam({
+    examId: 'quiz_m4_1',
+    sessionToken: loginRes.sessionToken,
+    student: loginRes.student,
+    answers: { 0: { textValue: 'x = 5' } },
+    incidentLogs: [{ time: '10:15:00', reason: 'สลับแท็บ', question: 1 }]
+  });
+  assert.equal(sub.ok, true);
+
+  const strokesPayload = { 0: [{ tool: 'stamp', stamp: '✓', color: '#16a34a', size: 24, x: 0.5, y: 0.5 }] };
+  const graded = await transport.saveGrade({
+    submissionId: sub.submissionId,
+    examId: 'quiz_m4_1',
+    rubricScores: { 0: 5 },
+    teacherComment: 'ยอดเยี่ยม',
+    redPenStrokes: strokesPayload,
+    annotatedImages: { 0: 'data:image/png;base64,COMPOSITE' }
+  });
+  assert.equal(graded.ok, true);
+  assert.deepEqual(graded.submission.redPenStrokes, strokesPayload);
+});

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>พอร์ทัลครูผู้สอน: ตรวจข้อสอบปากกาแดงและคุมสอบ</title>
+  <title>พอร์ทัลครูผู้สอน: ตรวจข้อสอบปากกาแดงและคุมสอบสด</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
@@ -12,7 +12,8 @@
   <style>
     * { font-family: 'Sarabun', sans-serif; }
     h1, h2, h3, h4, .font-prompt { font-family: 'Prompt', sans-serif; }
-    canvas { touch-action: none; }
+    .redpen-canvas-stylus { touch-action: pan-y; }
+    .redpen-canvas-finger { touch-action: none; }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
@@ -22,8 +23,8 @@
     <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-8">
       <div class="text-center mb-6">
         <div class="w-14 h-14 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl">👩‍🏫</div>
-        <h1 class="text-xl font-bold text-slate-800">พอร์ทัลตรวจข้อสอบสำหรับครู</h1>
-        <p class="text-xs text-slate-500 mt-1">ตรวจวิธีทำด้วยปากกาแดงดิจิทัล & ตรวจสอบประวัติหลุดจอ</p>
+        <h1 class="text-xl font-bold text-slate-800">พอร์ทัลตรวจข้อสอบและคุมสอบสด</h1>
+        <p class="text-xs text-slate-500 mt-1">ตรวจวิธีทำด้วยปากกาแดงดิจิทัล • กระดานคุมสอบสด • จัดการคลังข้อสอบ</p>
       </div>
       <form id="teacher-pin-form" class="space-y-4">
         <div>
@@ -32,7 +33,7 @@
         </div>
         <div id="teacher-login-err" class="hidden text-xs text-rose-600 bg-rose-50 p-2 rounded">❌ รหัสไม่ถูกต้อง</div>
         <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shadow text-sm">
-          เข้าสู่ระบบตรวจข้อสอบ
+          เข้าสู่ระบบพอร์ทัลครู
         </button>
       </form>
       <div class="mt-4 pt-3 border-t border-slate-100 text-center text-xs">
@@ -43,62 +44,139 @@
 
   <!-- MAIN TEACHER DASHBOARD -->
   <div id="teacher-app" class="hidden flex-col h-screen overflow-hidden">
-    <!-- Top Header -->
-    <header class="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between shadow-sm">
-      <div class="flex items-center gap-4">
-        <h1 class="font-bold text-lg text-slate-800">👩‍🏫 ตรวจข้อสอบปากกาแดง (Digital Red Pen Grading)</h1>
-        <span id="teacher-conn-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold"></span>
+    <!-- Dual-Tier Compact Header -->
+    <header class="bg-white border-b border-slate-200 shadow-sm flex-shrink-0 z-30">
+      <!-- Tier 1: Brand + Primary Mode Tabs -->
+      <div class="px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button type="button" id="btn-toggle-sidebar" title="เปิด/พับรายชื่อนักเรียน" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5">
+            <span>☰</span>
+            <span class="hidden sm:inline" id="btn-toggle-sidebar-label">รายชื่อ</span>
+          </button>
+          <div class="min-w-0">
+            <h1 class="font-bold text-sm sm:text-base text-slate-800 truncate">👩‍🏫 พอร์ทัลครูผู้สอน</h1>
+          </div>
+          <span id="teacher-conn-badge" class="hidden md:inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold"></span>
+        </div>
+
+        <!-- Primary Navigation Tabs -->
+        <nav class="flex items-center gap-1 sm:gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <button type="button" id="tab-btn-grading" data-tab="grading" class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-indigo-700 shadow-sm">
+            📝 ตรวจข้อสอบ
+          </button>
+          <button type="button" id="tab-btn-proctoring" data-tab="proctoring" class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
+            <span>📡 คุมสอบสด</span>
+            <span id="proctor-lock-badge" class="hidden px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold animate-pulse">0</span>
+          </button>
+          <button type="button" id="tab-btn-exambank" data-tab="exambank" class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-600 hover:text-slate-900">
+            📚 คลังข้อสอบ
+          </button>
+        </nav>
+
+        <div class="flex items-center gap-1.5">
+          <a href="./index.html" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">หน้าสอบ นร.</a>
+        </div>
       </div>
-      <div class="flex items-center gap-2.5 flex-wrap">
-        <select id="filter-exam-set" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-medium">
-          <option value="">ทุกชุดข้อสอบ</option>
-        </select>
-        <select id="filter-classroom" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-medium">
-          <option value="ALL">ทุกห้องเรียน</option>
-        </select>
-        <button id="btn-export-csv" class="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-sm">
-          <span>📥</span> นำออก CSV
-        </button>
-        <button id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรชข้อมูล</button>
-        <button id="btn-open-exam-manager" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-sm">
-          <span>➕</span> เพิ่ม / จัดการชุดข้อสอบ
-        </button>
-        <button id="btn-open-session-modal" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold rounded-lg flex items-center gap-1.5">
-          <span>👥</span> คุมเซสชัน & สั่งล็อกเอาต์
-        </button>
-        <button id="btn-reset-session-tool" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg">🔓 ปลดล็อก Session</button>
-        <a href="./index.html" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">หน้าสอบ นร.</a>
+
+      <!-- Tier 2: Shared Context Filters (Grading & Live Proctoring) -->
+      <div id="shared-filter-bar" class="px-3 sm:px-5 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap flex-1 min-w-0">
+          <select id="filter-exam-set" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold text-slate-700 max-w-[260px]">
+            <option value="">ทุกชุดข้อสอบ</option>
+          </select>
+          <select id="filter-classroom" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold text-slate-700">
+            <option value="ALL">ทุกห้องเรียน</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรช</button>
+          <button type="button" id="btn-export-csv" class="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 shadow-sm">
+            <span>📥</span> <span>นำออก CSV</span>
+          </button>
+        </div>
       </div>
     </header>
 
-    <!-- Workspace Split -->
-    <div class="flex-1 flex overflow-hidden">
-      <!-- Left Sidebar: Student Submissions List -->
-      <aside class="w-80 bg-white border-r border-slate-200 flex flex-col overflow-hidden">
-        <div class="p-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-600 uppercase">รายชื่อผู้ส่งข้อสอบ (<span id="sub-count">0</span>)</span>
+    <!-- TAB 1: GRADING WORKSPACE -->
+    <div id="tab-panel-grading" class="flex-1 flex overflow-hidden relative">
+      <!-- Mobile/iPad Portrait Drawer Backdrop -->
+      <div id="sidebar-backdrop" class="hidden fixed inset-0 bg-slate-900/40 z-30 lg:hidden"></div>
+
+      <!-- Responsive Left Sidebar: Student Submissions List -->
+      <aside id="submissions-sidebar" class="fixed inset-y-0 left-0 z-40 w-80 max-w-[86vw] bg-white border-r border-slate-200 flex flex-col overflow-hidden transform -translate-x-full transition-transform duration-200 ease-out lg:static lg:translate-x-0 lg:z-auto lg:flex-shrink-0">
+        <!-- Sidebar Top Search & Status Filters -->
+        <div class="p-3 border-b border-slate-200 bg-slate-50 space-y-2.5 flex-shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-slate-700 uppercase">ผู้ส่งข้อสอบ (<span id="sub-count">0</span>)</span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="btn-jump-next-pending" class="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-bold transition-colors">
+                รอตรวจถัดไป ▶
+              </button>
+              <button type="button" id="btn-close-sidebar-mobile" class="lg:hidden px-2 py-1 rounded-md bg-slate-200 text-slate-700 text-xs font-bold">✕</button>
+            </div>
+          </div>
+
+          <!-- Search Box -->
+          <div class="relative">
+            <input type="text" id="sub-search-input" placeholder="ค้นหา ชื่อ / รหัส / เลขที่..." class="w-full pl-8 pr-7 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+            <span class="absolute left-2.5 top-1.5 text-slate-400 text-xs">🔍</span>
+            <button type="button" id="btn-clear-sub-search" class="hidden absolute right-2 top-1 text-slate-400 hover:text-slate-700 text-xs font-bold px-1">✕</button>
+          </div>
+
+          <!-- Status Filter Chips -->
+          <div id="sub-status-chips" class="flex items-center gap-1 flex-wrap text-[11px]">
+            <button type="button" data-status="ALL" class="sub-chip px-2 py-1 rounded-full font-bold bg-indigo-600 text-white">ทั้งหมด</button>
+            <button type="button" data-status="PENDING" class="sub-chip px-2 py-1 rounded-full font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100">รอตรวจ</button>
+            <button type="button" data-status="GRADED" class="sub-chip px-2 py-1 rounded-full font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100">ตรวจแล้ว</button>
+            <button type="button" data-status="INCIDENT" class="sub-chip px-2 py-1 rounded-full font-semibold bg-white border border-slate-300 text-rose-700 hover:bg-rose-50">⚠ หลุดจอ</button>
+          </div>
         </div>
+
         <div id="submissions-list" class="flex-1 overflow-y-auto divide-y divide-slate-100">
           <!-- Populated dynamically -->
         </div>
       </aside>
 
       <!-- Main Area: Selected Student Grading Workspace -->
-      <main id="grading-workspace" class="flex-1 overflow-y-auto p-6 bg-slate-100">
-        <div id="empty-selection" class="h-full flex flex-col items-center justify-center text-slate-400">
+      <main id="grading-workspace" class="flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6 bg-slate-100 min-w-0">
+        <div id="empty-selection" class="h-full flex flex-col items-center justify-center text-slate-400 text-center px-4">
           <div class="text-5xl mb-3">📝</div>
-          <p class="text-sm font-medium">เลือกรายชื่อนักเรียนทางซ้ายเพื่อเริ่มตรวจข้อสอบ</p>
+          <p class="text-sm font-medium text-slate-500">เลือกรายชื่อนักเรียนจากแถบรายชื่อเพื่อเริ่มตรวจข้อสอบ</p>
+          <button type="button" id="btn-empty-open-drawer" class="mt-3 lg:hidden px-4 py-2 bg-indigo-600 text-white text-xs font-bold rounded-xl shadow">
+            ☰ เปิดรายชื่อผู้ส่งข้อสอบ
+          </button>
         </div>
 
-        <div id="student-detail-panel" class="hidden max-w-4xl mx-auto space-y-6">
+        <div id="student-detail-panel" class="hidden max-w-5xl mx-auto space-y-5">
+          <!-- Student Navigation Stepper Bar -->
+          <div class="bg-white rounded-xl border border-slate-200 px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap shadow-sm">
+            <div class="flex items-center gap-2">
+              <button type="button" id="btn-inline-open-drawer" class="lg:hidden px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
+                ☰ รายชื่อ
+              </button>
+              <button type="button" id="btn-prev-student" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-bold text-slate-700">
+                ◀ คนก่อนหน้า
+              </button>
+              <span id="stepper-position-text" class="text-xs font-semibold text-slate-500 px-1">0 / 0</span>
+              <button type="button" id="btn-next-student" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-bold text-slate-700">
+                คนถัดไป ▶
+              </button>
+            </div>
+            <div class="flex items-center gap-2">
+              <span id="unsaved-dirty-badge" class="hidden px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold">
+                ● มีการแก้ไขยังไม่บันทึก
+              </span>
+            </div>
+          </div>
+
           <!-- Student Header & Incident Summary -->
-          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
             <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
-              <div>
-                <h2 id="det-student-name" class="text-xl font-bold text-slate-800"></h2>
+              <div class="min-w-0">
+                <h2 id="det-student-name" class="text-lg sm:text-xl font-bold text-slate-800"></h2>
                 <p id="det-exam-meta" class="text-xs text-slate-500 mt-0.5"></p>
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-3 flex-wrap">
                 <div class="text-right">
                   <div class="text-xs text-slate-500">คะแนนปรนัย</div>
                   <div id="det-mcq-score" class="font-bold text-blue-600 text-base">-</div>
@@ -120,132 +198,159 @@
             <div id="det-incident-box" class="rounded-xl p-3 text-xs border"></div>
           </div>
 
-          <!-- Constructed Response Grading Cards -->
-          <div id="grading-questions-container" class="space-y-6"></div>
+          <!-- Constructed & MCQ Grading Cards -->
+          <div id="grading-questions-container" class="space-y-5"></div>
 
           <!-- Overall Comment & Save -->
-          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-4">
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1.5">ข้อเสนอแนะภาพรวมจากครูผู้สอน:</label>
               <textarea id="teacher-comment-input" rows="2" placeholder="เช่น แสดงวิธีทำขั้นตอนที่ 1–3 ชัดเจนดีมาก..." class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"></textarea>
             </div>
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-3">
               <span id="save-status-msg" class="text-xs font-semibold text-emerald-600"></span>
-              <button id="btn-save-grade" class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md text-sm">
-                💾 บันทึกคะแนนและภาพตรวจปากกาแดง
-              </button>
+              <div class="flex items-center gap-2 flex-wrap ml-auto">
+                <button type="button" id="btn-save-grade" class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md text-xs sm:text-sm">
+                  💾 บันทึกคะแนนและภาพตรวจ
+                </button>
+                <button type="button" id="btn-save-and-next" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md text-xs sm:text-sm">
+                  💾 บันทึกและไปคนถัดไป ▶
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </main>
     </div>
-  </div>
 
-  <!-- Modal: Session Management & Remote Force Logout -->
-  <div id="session-monitor-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-3xl w-full p-6 flex flex-col max-h-[88vh]">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-        <div>
-          <h3 class="font-bold text-base text-slate-800 flex items-center gap-2">
-            <span>👥</span> คุมเซสชันนักเรียน & สั่งล็อกเอาต์ทางไกล
-          </h3>
-          <p class="text-xs text-slate-500 mt-0.5">ครูเป็นเพียงผู้เดียวที่สามารถสั่งล็อกเอาต์หรือล้างเซสชันได้ (รองรับการสั่งแบบรายบุคคล เฉพาะห้อง หรือทั้งชีต)</p>
-        </div>
-        <button id="btn-close-session-modal" class="text-slate-400 hover:text-slate-600 text-lg font-bold p-1">✕</button>
-      </div>
-      
-      <!-- Filter & Bulk Action Toolbar -->
-      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div class="flex items-center gap-2 flex-wrap">
-          <label for="session-exam-filter" class="font-semibold text-slate-700">ชุดข้อสอบ:</label>
-          <select id="session-exam-filter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-700">
-            <option value="ALL">ทุกชุดข้อสอบ</option>
-          </select>
-          <label for="session-room-filter" class="font-semibold text-slate-700">ห้อง:</label>
-          <select id="session-room-filter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-700">
-            <option value="ALL">ทุกห้องเรียน</option>
-          </select>
-          <span id="session-stats-badge" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 font-medium">
-            กำลังโหลด...
-          </span>
-          <button id="btn-refresh-roster-sessions" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg font-medium transition-colors">↻ รีเฟรช</button>
-        </div>
-
-        <div class="flex items-center gap-2 flex-wrap">
-          <button id="btn-force-logout-all" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-semibold shadow-sm transition-colors">
-            🔴 สั่งล็อกเอาต์ทั้งหมด
-          </button>
-          <button id="btn-reset-all-sessions" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold shadow-sm transition-colors">
-            🧹 ล้างเซสชันทั้งหมด
-          </button>
-        </div>
-      </div>
-
-      <div class="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
-        <table class="w-full text-left text-xs">
-          <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold sticky top-0">
-            <tr>
-              <th class="p-2.5">รหัส นร.</th>
-              <th class="p-2.5">ชื่อ - นามสกุล</th>
-              <th class="p-2.5">ห้อง/เลขที่</th>
-              <th class="p-2.5">สถานะ</th>
-              <th class="p-2.5 text-right">การจัดการ</th>
-            </tr>
-          </thead>
-          <tbody id="session-monitor-tbody" class="divide-y divide-slate-100">
-            <tr><td colspan="5" class="p-4 text-center text-slate-400">กำลังโหลด...</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <div class="space-y-0.5">
-          <div>🔴 <b>สั่งล็อกเอาต์:</b> เตะเฉพาะคนที่ <span class="text-emerald-700 font-semibold">กำลังสอบอยู่</span> ออกภายใน 25 วินาที (ไม่แตะคนที่ส่งแล้ว)</div>
-          <div>🧹 <b>ล้างเซสชันทั้งหมด:</b> รีเซ็ต Token ทุกคนรวมถึงสถานะ <span class="text-blue-700 font-semibold">ส่งข้อสอบแล้ว</span> เพื่อเปิดสอบใหม่ (ไม่ลบคะแนนในชีตผลการสอบ)</div>
-        </div>
-        <button id="btn-close-session-modal-footer" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-lg">ปิดหน้าต่าง</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal: Exam Bank Manager (Upload Drive JSON & Configure Exam Settings) -->
-  <div id="exam-manager-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full p-6 flex flex-col max-h-[90vh]">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-        <div>
-          <h3 class="font-bold text-base text-slate-800 flex items-center gap-2">
-            <span>📚</span> จัดการชุดข้อสอบ & อัปโหลดไฟล์ JSON (เก็บแยกใน Google Drive)
-          </h3>
-          <p class="text-xs text-slate-500 mt-0.5">ตัวข้อสอบและเฉลยจะถูกเก็บใน Google Drive ของครูโดยไม่เผยแพร่บน GitHub และจะไม่แสดงคะแนนหรือถูก/ผิดให้นักเรียนเห็น</p>
-        </div>
-        <button id="btn-close-exam-manager" class="text-slate-400 hover:text-slate-600 text-lg font-bold p-1">✕</button>
-      </div>
-
-      <div class="flex-1 overflow-y-auto space-y-5 pr-1">
-        <!-- Existing Exam Sets Table -->
-        <div>
-          <div class="flex items-center justify-between mb-2">
-            <h4 class="text-xs font-bold text-slate-700 uppercase">ชุดข้อสอบในระบบ (จากชีต "ตั้งค่าข้อสอบ")</h4>
-            <button id="btn-em-new" type="button" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold">+ ล้างฟอร์มสร้างชุดใหม่</button>
+    <!-- TAB 2: LIVE PROCTORING DASHBOARD -->
+    <div id="tab-panel-proctoring" class="hidden flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6 bg-slate-100">
+      <div class="max-w-6xl mx-auto space-y-4">
+        <!-- Live KPI Summary Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500">🟢 กำลังสอบออนไลน์</div>
+            <div id="kpi-online" class="text-2xl font-bold text-emerald-600 mt-1">0</div>
           </div>
-          <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div id="kpi-locked-card" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm transition-colors">
+            <div class="text-xs font-semibold text-slate-500">⚠ ถูกล็อก / มีเหตุหลุด</div>
+            <div id="kpi-locked" class="text-2xl font-bold text-rose-600 mt-1">0</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500">✓ ส่งข้อสอบแล้ว</div>
+            <div id="kpi-submitted" class="text-2xl font-bold text-blue-600 mt-1">0</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500">⚪ ยังไม่เข้าสอบ</div>
+            <div id="kpi-not-started" class="text-2xl font-bold text-slate-600 mt-1">0</div>
+          </div>
+        </div>
+
+        <!-- Proctoring Controls, Search, Status Chips & Bulk Actions -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="proctor-live-indicator" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>อัปเดตสดทุก 8 วิ</span>
+              </span>
+              <button type="button" id="btn-toggle-proctor-poll" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+                ⏸ หยุดชั่วคราว
+              </button>
+              <span id="proctor-last-updated" class="text-[11px] text-slate-400"></span>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="btn-reset-session-tool" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold">
+                🧹 ล้างเซสชันรายรหัส
+              </button>
+              <button type="button" id="btn-force-logout-all" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-sm">
+                🔴 สั่งล็อกเอาต์ทั้งหมด
+              </button>
+              <button type="button" id="btn-reset-all-sessions" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-sm">
+                🧹 ล้างเซสชัน / สลับเครื่องทั้งหมด
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <!-- Proctoring Search -->
+            <div class="relative w-full sm:w-72">
+              <input type="text" id="proctor-search-input" placeholder="ค้นหา ชื่อ / รหัส นร. / เลขที่..." class="w-full pl-8 pr-7 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+              <span class="absolute left-2.5 top-1.5 text-slate-400 text-xs">🔍</span>
+              <button type="button" id="btn-clear-proctor-search" class="hidden absolute right-2 top-1 text-slate-400 hover:text-slate-700 text-xs font-bold px-1">✕</button>
+            </div>
+
+            <!-- Proctoring Status Chips -->
+            <div id="proctor-status-chips" class="flex items-center gap-1.5 flex-wrap text-xs">
+              <button type="button" data-status="ALL" class="proctor-chip px-3 py-1 rounded-full font-bold bg-indigo-600 text-white">ทั้งหมด</button>
+              <button type="button" data-status="ONLINE" class="proctor-chip px-3 py-1 rounded-full font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">กำลังสอบ</button>
+              <button type="button" data-status="LOCKED" class="proctor-chip px-3 py-1 rounded-full font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100">⚠ ถูกล็อก / หลุดจอ</button>
+              <button type="button" data-status="SUBMITTED" class="proctor-chip px-3 py-1 rounded-full font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">ส่งแล้ว</button>
+              <button type="button" data-status="NOT_STARTED" class="proctor-chip px-3 py-1 rounded-full font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">ยังไม่เข้าสอบ</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Proctoring Table -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                 <tr>
-                  <th class="p-2.5">รหัส (examId)</th>
-                  <th class="p-2.5">ชื่อชุดข้อสอบ</th>
-                  <th class="p-2.5">ห้องที่สอบ</th>
-                  <th class="p-2.5">Exam PIN / Proctor</th>
-                  <th class="p-2.5">สถานะ</th>
-                  <th class="p-2.5">ไฟล์ Drive</th>
-                  <th class="p-2.5 text-right">จัดการ</th>
+                  <th class="p-3">นักเรียน / ห้อง-เลขที่</th>
+                  <th class="p-3">สถานะสด</th>
+                  <th class="p-3">ความคืบหน้า</th>
+                  <th class="p-3">เวลาคงเหลือ</th>
+                  <th class="p-3">ประวัติหลุดจอ</th>
+                  <th class="p-3 text-right">การควบคุม</th>
                 </tr>
               </thead>
-              <tbody id="em-catalog-tbody" class="divide-y divide-slate-100">
-                <tr><td colspan="7" class="p-4 text-center text-slate-400">กำลังโหลด...</td></tr>
+              <tbody id="proctoring-tbody" class="divide-y divide-slate-100">
+                <tr><td colspan="6" class="p-6 text-center text-slate-400">กำลังโหลดข้อมูลคุมสอบสด...</td></tr>
               </tbody>
             </table>
           </div>
+          <div class="px-4 py-2.5 bg-slate-50 border-t border-slate-100 text-[11px] text-slate-500 flex flex-wrap gap-4">
+            <span>🔓 <b>ปลดล็อกหน้าจอสอบ:</b> ปลดสถานะ LOCKED ทางไกลโดยคงประวัติ Incident Log ไว้</span>
+            <span>🔴 <b>สั่งล็อกเอาต์:</b> เตะนักเรียนที่กำลังสอบออกทันที</span>
+            <span>🧹 <b>ล้างเซสชัน / สลับเครื่อง:</b> ล้าง Token และสิทธิ์ส่งชุดที่เลือก (ไม่ลบคะแนนในชีตผลการสอบ)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: EXAM BANK MANAGER -->
+    <div id="tab-panel-exambank" class="hidden flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6 bg-slate-100">
+      <div class="max-w-5xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-5">
+        <div class="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h2 class="font-bold text-base text-slate-800 flex items-center gap-2">
+              <span>📚</span> จัดการชุดข้อสอบ & อัปโหลดไฟล์ JSON (Google Drive)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">ตัวข้อสอบและเฉลยถูกเก็บแยกใน Google Drive ของครูโดยไม่เผยแพร่บน GitHub</p>
+          </div>
+          <button id="btn-em-new" type="button" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold">+ ล้างฟอร์มสร้างชุดใหม่</button>
+        </div>
+
+        <!-- Existing Exam Sets Table -->
+        <div class="border border-slate-200 rounded-xl overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+              <tr>
+                <th class="p-2.5">รหัส (examId)</th>
+                <th class="p-2.5">ชื่อชุดข้อสอบ</th>
+                <th class="p-2.5">ห้องที่สอบ</th>
+                <th class="p-2.5">Exam PIN / Proctor</th>
+                <th class="p-2.5">สถานะ</th>
+                <th class="p-2.5">ไฟล์ Drive</th>
+                <th class="p-2.5 text-right">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody id="em-catalog-tbody" class="divide-y divide-slate-100">
+              <tr><td colspan="7" class="p-4 text-center text-slate-400">กำลังโหลด...</td></tr>
+            </tbody>
+          </table>
         </div>
 
         <!-- Add / Edit Form -->
@@ -305,7 +410,7 @@
             </div>
             <div id="em-rooms-checkboxes" class="flex flex-wrap gap-2"></div>
             <div class="flex items-center gap-2">
-              <span class="text-[11px] text-slate-500 whitespace-nowrap">เพิ่มห้องอื่น (ถ้ายังไม่มีในรายชื่อ):</span>
+              <span class="text-[11px] text-slate-500 whitespace-nowrap">เพิ่มห้องอื่น:</span>
               <input type="text" id="em-rooms-extra" placeholder="เช่น ม.5/1, ม.5/2 (คั่นด้วยลูกน้ำ)" class="flex-1 px-2.5 py-1 rounded border border-slate-300 text-xs bg-slate-50">
             </div>
           </div>
@@ -320,9 +425,8 @@
               <span id="em-json-preview" class="text-[11px] font-semibold text-slate-600">ยังไม่มีข้อสอบ (0 ข้อ)</span>
             </div>
 
-            <!-- Visual Question Editor Panel -->
             <div id="em-visual-panel" class="space-y-3">
-              <div id="em-questions-editor" class="space-y-3 max-h-[360px] overflow-y-auto pr-1"></div>
+              <div id="em-questions-editor" class="space-y-3 max-h-[380px] overflow-y-auto pr-1"></div>
               <div class="flex items-center gap-2 pt-1">
                 <button type="button" id="btn-em-add-mcq" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-semibold text-xs">
                   + เพิ่มข้อปรนัย (ตัวเลือก ก–ง)
@@ -333,7 +437,6 @@
               </div>
             </div>
 
-            <!-- Raw JSON / File Upload Panel -->
             <div id="em-json-panel" class="hidden space-y-2.5">
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <input type="file" id="em-json-file" accept=".json,application/json" class="flex-1 px-3 py-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50">
@@ -360,41 +463,117 @@
     </div>
   </div>
 
+  <!-- FOCUS EXPAND MODAL FOR RED PEN GRADING -->
+  <div id="redpen-expand-modal" class="hidden fixed inset-0 z-50 bg-slate-900/90 flex flex-col">
+    <!-- Top Control Bar -->
+    <div class="bg-white border-b border-slate-200 px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 flex-wrap flex-shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <span id="expand-q-badge" class="px-2.5 py-1 rounded-full bg-purple-100 text-purple-800 text-xs font-bold">ข้อ -</span>
+        <span id="expand-student-label" class="text-xs font-semibold text-slate-600 truncate hidden sm:inline"></span>
+        <button type="button" id="btn-expand-toggle-prompt" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">
+          📖 ดู/ซ่อนโจทย์
+        </button>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <div id="expand-rubric-bar" class="flex items-center gap-1 flex-wrap"></div>
+        <button type="button" id="btn-expand-next-con" class="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold">
+          ข้ออัตนัยถัดไป ▶
+        </button>
+        <button type="button" id="btn-expand-close" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold">
+          ✕ ย่อกลับ
+        </button>
+      </div>
+    </div>
+
+    <!-- Collapsible Prompt Strip -->
+    <div id="expand-prompt-drawer" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-3 text-xs sm:text-sm text-slate-800 max-h-40 overflow-y-auto flex-shrink-0">
+      <div id="expand-prompt-html" class="question-prompt-math"></div>
+      <div class="mt-1.5 text-xs text-slate-600">คำตอบที่พิมพ์: <b id="expand-typed-answer" class="font-mono bg-white px-2 py-0.5 rounded border border-slate-200"></b></div>
+    </div>
+
+    <!-- Expand Toolbar -->
+    <div id="expand-toolbar" class="bg-slate-100 border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center justify-between gap-2 flex-wrap flex-shrink-0"></div>
+
+    <!-- Expand Canvas Stage -->
+    <div class="flex-1 min-h-0 p-2 sm:p-4 flex items-center justify-center">
+      <div class="relative w-full h-full max-w-6xl bg-white rounded-2xl border border-slate-300 shadow-2xl overflow-hidden">
+        <div id="expand-bg-slot" class="absolute inset-0 w-full h-full pointer-events-none select-none"></div>
+        <canvas id="expand-redpen-canvas" class="absolute inset-0 w-full h-full redpen-canvas-stylus cursor-crosshair"></canvas>
+      </div>
+    </div>
+  </div>
+
   <script type="module">
-    import { sha256Hex } from './js/exam_engine.mjs?v=20261202-1';
-    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261202-1';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261202-1';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261202-1';
+    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261203-1';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-1';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261203-1';
     import {
       parseClassroomAndNumber,
-      compareNaturalText,
-      sortSubmissionsByStudentNumber,
-      sortRosterByStudentNumber,
       extractDistinctRooms,
-      filterAndSortSubmissions,
       isSubmissionEffectivelyGraded,
       buildScoreCsvContent,
       buildExportFilename
-    } from './js/teacher_export.mjs?v=20261202-1';
+    } from './js/teacher_export.mjs?v=20261203-1';
+    import {
+      filterSubmissions,
+      getSubmissionNavigation,
+      classifyRosterStudentState,
+      summarizeProctoringRoster,
+      filterProctoringRoster,
+      formatRemainingClock,
+      isPointerAllowedForRedPen,
+      createRedPenStrokeModel,
+      renderRedPenItems
+    } from './js/teacher_ux.mjs?v=20261203-1';
 
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
 
     let currentTeacherPin = '';
+    let activeMainTab = 'grading'; // 'grading' | 'proctoring' | 'exambank'
+    let desktopSidebarCollapsed = false;
+    let mobileDrawerOpen = false;
+
     let liveCatalog = [];
     let liveAvailableRooms = [];
     let liveExamSets = { ...EXAM_SETS };
     let catalogReadyPromise = Promise.resolve();
     let editingQuestions = [];
     let activeEditorTab = 'visual';
+
     let submissions = [];
     let rosterStudents = [];
     let selectedSub = null;
     const cachedSubmissionImages = new Map();
     let activeImageFetchToken = 0;
-    // Holds active Red Pen canvas editors per question index
-    let redPenEditors = {};
+
+    // Grading & Red Pen State
     let currentRubricScores = {};
+    let baselineRubricJson = '{}';
+    let baselineComment = '';
+    let redPenEditors = {}; // qIdx -> editor controller
+    const penPrefs = {
+      tool: 'pen', // 'pen' | 'highlighter' | 'eraser' | 'stamp'
+      color: '#ef4444',
+      width: 3,
+      stamp: '✓',
+      allowFingerDraw: false
+    };
+
+    // Filters
+    let subSearchQuery = '';
+    let subStatusFilter = 'ALL';
+    let proctorSearchQuery = '';
+    let proctorStatusFilter = 'ALL';
+
+    // Proctoring Polling
+    let proctorPollTimer = null;
+    let proctorPollPaused = false;
+    let proctorLastRefreshMs = 0;
+    let proctorLoading = false;
+
+    // Expand Modal State
+    let expandedQIdx = null;
 
     // Login Gate
     document.getElementById('teacher-pin-form').addEventListener('submit', async (e) => {
@@ -424,33 +603,249 @@
         errBox.classList.remove('hidden');
       } finally {
         submitBtn.disabled = false;
-        submitBtn.innerText = 'เข้าสู่ระบบตรวจข้อสอบ';
+        submitBtn.innerText = 'เข้าสู่ระบบพอร์ทัลครู';
       }
     });
+
+    function isDesktopViewport() {
+      return window.innerWidth >= 1024;
+    }
+
+    function syncSidebarVisibility() {
+      const aside = document.getElementById('submissions-sidebar');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const toggleBtn = document.getElementById('btn-toggle-sidebar');
+      const toggleLabel = document.getElementById('btn-toggle-sidebar-label');
+      if (!aside) return;
+
+      toggleBtn.classList.toggle('hidden', activeMainTab !== 'grading');
+
+      if (isDesktopViewport()) {
+        backdrop.classList.add('hidden');
+        aside.classList.toggle('lg:hidden', desktopSidebarCollapsed);
+        aside.classList.remove('-translate-x-full');
+        aside.classList.add('translate-x-0');
+        if (toggleLabel) toggleLabel.innerText = desktopSidebarCollapsed ? 'แสดงรายชื่อ' : 'พับรายชื่อ';
+      } else {
+        aside.classList.remove('lg:hidden');
+        aside.classList.toggle('translate-x-0', mobileDrawerOpen);
+        aside.classList.toggle('-translate-x-full', !mobileDrawerOpen);
+        backdrop.classList.toggle('hidden', !mobileDrawerOpen);
+        if (toggleLabel) toggleLabel.innerText = 'รายชื่อ';
+      }
+    }
+
+    function openMobileDrawer(open) {
+      mobileDrawerOpen = Boolean(open);
+      syncSidebarVisibility();
+    }
+
+    function switchMainTab(tab) {
+      activeMainTab = tab;
+      const isGrading = tab === 'grading';
+      const isProctor = tab === 'proctoring';
+      const isExamBank = tab === 'exambank';
+
+      document.getElementById('tab-panel-grading').classList.toggle('hidden', !isGrading);
+      document.getElementById('tab-panel-proctoring').classList.toggle('hidden', !isProctor);
+      document.getElementById('tab-panel-exambank').classList.toggle('hidden', !isExamBank);
+      document.getElementById('shared-filter-bar').classList.toggle('hidden', isExamBank);
+
+      const activeCls = 'px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-indigo-700 shadow-sm flex items-center gap-1.5';
+      const idleCls = 'px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5';
+      document.getElementById('tab-btn-grading').className = isGrading ? activeCls : idleCls;
+      document.getElementById('tab-btn-proctoring').className = isProctor ? activeCls : idleCls;
+      document.getElementById('tab-btn-exambank').className = isExamBank ? activeCls : idleCls;
+
+      syncSidebarVisibility();
+
+      if (isProctor) {
+        loadRosterSessions();
+      } else if (isExamBank) {
+        loadExamCatalogForTeacher();
+      }
+      scheduleNextProctorPoll();
+    }
+
+    function scheduleNextProctorPoll() {
+      clearTimeout(proctorPollTimer);
+      if (proctorPollPaused || !currentTeacherPin) return;
+      const intervalMs = activeMainTab === 'proctoring' ? 8000 : 20000;
+      proctorPollTimer = setTimeout(async () => {
+        if (!document.hidden && !proctorPollPaused) {
+          await loadRosterSessions({ silent: activeMainTab !== 'proctoring' });
+        }
+        scheduleNextProctorPoll();
+      }, intervalMs);
+    }
+
+    function hasUnsavedGradingChanges() {
+      if (!selectedSub) return false;
+      if (JSON.stringify(currentRubricScores) !== baselineRubricJson) return true;
+      const commentVal = document.getElementById('teacher-comment-input').value || '';
+      if (commentVal !== baselineComment) return true;
+      for (const qIdx of Object.keys(redPenEditors)) {
+        if (redPenEditors[qIdx] && redPenEditors[qIdx].isDirty()) return true;
+      }
+      return false;
+    }
+
+    function refreshDirtyIndicator() {
+      const badge = document.getElementById('unsaved-dirty-badge');
+      if (!badge) return;
+      badge.classList.toggle('hidden', !hasUnsavedGradingChanges());
+    }
+
+    function confirmDiscardIfDirty() {
+      if (!hasUnsavedGradingChanges()) return true;
+      return confirm('⚠️ คุณมีการแก้ไขคะแนนหรือรอยปากกาแดงที่ยังไม่ได้บันทึก\n\nต้องการสลับนักเรียนโดยไม่บันทึกใช่หรือไม่?');
+    }
 
     async function initTeacherApp() {
       const badge = document.getElementById('teacher-conn-badge');
       if (gasUrl) {
-        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700';
-        badge.innerText = '● เชื่อมต่อ Google Sheets/Drive จริง';
+        badge.className = 'hidden md:inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700';
+        badge.innerText = '● เชื่อมต่อ Google Sheets/Drive';
       } else {
-        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700';
+        badge.className = 'hidden md:inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-700';
         badge.innerText = '● โหมดทดสอบ Local';
       }
 
-      document.getElementById('btn-refresh-subs').onclick = loadSubmissions;
-      document.getElementById('filter-exam-set').onchange = loadSubmissions;
-      document.getElementById('filter-classroom').onchange = renderSubmissionsList;
-      document.getElementById('btn-export-csv').onclick = exportScoresCsv;
-      document.getElementById('btn-save-grade').onclick = saveCurrentGrade;
+      // Tabs
+      document.getElementById('tab-btn-grading').onclick = () => switchMainTab('grading');
+      document.getElementById('tab-btn-proctoring').onclick = () => switchMainTab('proctoring');
+      document.getElementById('tab-btn-exambank').onclick = () => switchMainTab('exambank');
 
-      // Exam Bank Manager modal
-      const examModal = document.getElementById('exam-manager-modal');
-      document.getElementById('btn-open-exam-manager').onclick = () => {
-        examModal.classList.remove('hidden');
-        loadExamCatalogForTeacher();
+      // Sidebar & Drawer
+      document.getElementById('btn-toggle-sidebar').onclick = () => {
+        if (isDesktopViewport()) {
+          desktopSidebarCollapsed = !desktopSidebarCollapsed;
+          syncSidebarVisibility();
+        } else {
+          openMobileDrawer(!mobileDrawerOpen);
+        }
       };
-      document.getElementById('btn-close-exam-manager').onclick = () => examModal.classList.add('hidden');
+      document.getElementById('btn-close-sidebar-mobile').onclick = () => openMobileDrawer(false);
+      document.getElementById('sidebar-backdrop').onclick = () => openMobileDrawer(false);
+      document.getElementById('btn-empty-open-drawer').onclick = () => openMobileDrawer(true);
+      document.getElementById('btn-inline-open-drawer').onclick = () => openMobileDrawer(true);
+      window.addEventListener('resize', syncSidebarVisibility);
+
+      // Shared Filters
+      document.getElementById('filter-exam-set').onchange = async () => {
+        await Promise.all([loadSubmissions(), loadRosterSessions({ silent: activeMainTab !== 'proctoring' })]);
+      };
+      document.getElementById('filter-classroom').onchange = () => {
+        renderSubmissionsList();
+        renderRosterSessions();
+      };
+      document.getElementById('btn-refresh-subs').onclick = async () => {
+        await Promise.all([loadSubmissions(), loadRosterSessions({ silent: activeMainTab !== 'proctoring' })]);
+      };
+      document.getElementById('btn-export-csv').onclick = exportScoresCsv;
+
+      // Submission Search & Chips
+      const subSearchEl = document.getElementById('sub-search-input');
+      const clearSubBtn = document.getElementById('btn-clear-sub-search');
+      subSearchEl.oninput = () => {
+        subSearchQuery = subSearchEl.value;
+        clearSubBtn.classList.toggle('hidden', !subSearchQuery.trim());
+        renderSubmissionsList();
+      };
+      clearSubBtn.onclick = () => {
+        subSearchEl.value = '';
+        subSearchQuery = '';
+        clearSubBtn.classList.add('hidden');
+        renderSubmissionsList();
+      };
+
+      document.querySelectorAll('.sub-chip').forEach((btn) => {
+        btn.onclick = () => {
+          subStatusFilter = btn.dataset.status || 'ALL';
+          updateChipStyles('.sub-chip', subStatusFilter);
+          renderSubmissionsList();
+        };
+      });
+
+      document.getElementById('btn-jump-next-pending').onclick = () => {
+        const visible = getVisibleSubmissions();
+        const nav = getSubmissionNavigation(visible, selectedSub?.submissionId || null, liveExamSets);
+        if (!nav.nextPendingSub) {
+          alert('✓ ตรวจข้อสอบในรายการที่กรองอยู่ครบทุกคนแล้วครับ');
+          return;
+        }
+        if (!confirmDiscardIfDirty()) return;
+        selectSubmission(nav.nextPendingSub);
+      };
+
+      // Stepper Prev/Next & Save buttons
+      document.getElementById('btn-prev-student').onclick = () => {
+        const visible = getVisibleSubmissions();
+        const nav = getSubmissionNavigation(visible, selectedSub?.submissionId || null, liveExamSets);
+        if (nav.prevSub && confirmDiscardIfDirty()) selectSubmission(nav.prevSub);
+      };
+      document.getElementById('btn-next-student').onclick = () => {
+        const visible = getVisibleSubmissions();
+        const nav = getSubmissionNavigation(visible, selectedSub?.submissionId || null, liveExamSets);
+        if (nav.nextSub && confirmDiscardIfDirty()) selectSubmission(nav.nextSub);
+      };
+
+      document.getElementById('teacher-comment-input').addEventListener('input', refreshDirtyIndicator);
+      document.getElementById('btn-save-grade').onclick = () => saveCurrentGrade({ advanceNext: false });
+      document.getElementById('btn-save-and-next').onclick = () => saveCurrentGrade({ advanceNext: true });
+
+      // Proctoring Search, Chips, Poll & Bulk Actions
+      const procSearchEl = document.getElementById('proctor-search-input');
+      const clearProcBtn = document.getElementById('btn-clear-proctor-search');
+      procSearchEl.oninput = () => {
+        proctorSearchQuery = procSearchEl.value;
+        clearProcBtn.classList.toggle('hidden', !proctorSearchQuery.trim());
+        renderRosterSessions();
+      };
+      clearProcBtn.onclick = () => {
+        procSearchEl.value = '';
+        proctorSearchQuery = '';
+        clearProcBtn.classList.add('hidden');
+        renderRosterSessions();
+      };
+      document.querySelectorAll('.proctor-chip').forEach((btn) => {
+        btn.onclick = () => {
+          proctorStatusFilter = btn.dataset.status || 'ALL';
+          updateChipStyles('.proctor-chip', proctorStatusFilter);
+          renderRosterSessions();
+        };
+      });
+
+      document.getElementById('btn-toggle-proctor-poll').onclick = () => {
+        proctorPollPaused = !proctorPollPaused;
+        const btn = document.getElementById('btn-toggle-proctor-poll');
+        const ind = document.getElementById('proctor-live-indicator');
+        if (proctorPollPaused) {
+          btn.innerText = '▶ กลับมาอัปเดตสด';
+          ind.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-300 text-xs font-bold';
+          ind.innerHTML = '<span>⏸ หยุดอัปเดตอัตโนมัติ</span>';
+          clearTimeout(proctorPollTimer);
+        } else {
+          btn.innerText = '⏸ หยุดชั่วคราว';
+          ind.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold';
+          ind.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>อัปเดตสดทุก 8 วิ</span>';
+          loadRosterSessions();
+          scheduleNextProctorPoll();
+        }
+      };
+
+      document.getElementById('btn-force-logout-all').onclick = handleForceLogoutAllClick;
+      document.getElementById('btn-reset-all-sessions').onclick = handleResetAllSessionsClick;
+      document.getElementById('btn-reset-session-tool').onclick = handleResetSingleByPromptClick;
+
+      // Expand Modal bindings
+      document.getElementById('btn-expand-close').onclick = closeExpandModal;
+      document.getElementById('btn-expand-toggle-prompt').onclick = () => {
+        document.getElementById('expand-prompt-drawer').classList.toggle('hidden');
+        if (expandedQIdx !== null) renderExpandCanvas();
+      };
+
+      // Exam Bank Manager bindings
       document.getElementById('btn-em-new').onclick = resetExamManagerForm;
       document.getElementById('btn-em-download-template').onclick = downloadTemplateExamJson;
       document.getElementById('btn-em-download-current').onclick = downloadCurrentExamJson;
@@ -469,85 +864,90 @@
       document.getElementById('em-form').onsubmit = handleSaveExamSetSubmit;
       resetExamManagerForm();
 
-      // Session monitor & force logout modal
-      const sessionModal = document.getElementById('session-monitor-modal');
-      document.getElementById('btn-open-session-modal').onclick = () => {
-        sessionModal.classList.remove('hidden');
-        loadRosterSessions();
-      };
-      document.getElementById('btn-close-session-modal').onclick = () => sessionModal.classList.add('hidden');
-      document.getElementById('btn-close-session-modal-footer').onclick = () => sessionModal.classList.add('hidden');
-      document.getElementById('btn-refresh-roster-sessions').onclick = loadRosterSessions;
-      document.getElementById('session-exam-filter').onchange = loadRosterSessions;
-      document.getElementById('session-room-filter').onchange = renderRosterSessions;
-
+      syncSidebarVisibility();
       catalogReadyPromise = loadExamCatalogForTeacher();
-      await Promise.all([catalogReadyPromise, loadSubmissions()]);
+      await Promise.all([catalogReadyPromise, loadSubmissions(), loadRosterSessions({ silent: true })]);
+      scheduleNextProctorPoll();
+    }
 
-      document.getElementById('btn-force-logout-all').onclick = async () => {
-        const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
-        const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
-        const scopeText = `${roomFilter === 'ALL' ? 'ทุกห้องเรียน' : `เฉพาะห้อง ${roomFilter}`} • ${examFilter === 'ALL' ? 'ทุกชุดข้อสอบ' : `ชุด ${examFilter}`}`;
-        const activeCount = getFilteredRoster(roomFilter).filter((s) =>
-          s.isOnline && (examFilter === 'ALL' || !s.activeExamId || s.activeExamId === examFilter)
-        ).length;
-        if (activeCount === 0) {
-          alert(`ไม่มีนักเรียนที่กำลังสอบอยู่ใน ${scopeText} ครับ`);
-          return;
+    function updateChipStyles(selector, activeVal) {
+      document.querySelectorAll(selector).forEach((btn) => {
+        const isActive = btn.dataset.status === activeVal;
+        if (isActive) {
+          btn.className = `${selector.slice(1)} px-2.5 py-1 rounded-full font-bold bg-indigo-600 text-white shadow-sm`;
+        } else if (btn.dataset.status === 'INCIDENT' || btn.dataset.status === 'LOCKED') {
+          btn.className = `${selector.slice(1)} px-2.5 py-1 rounded-full font-semibold bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100`;
+        } else {
+          btn.className = `${selector.slice(1)} px-2.5 py-1 rounded-full font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100`;
         }
-        if (!confirm(`ยืนยันสั่งล็อกเอาต์นักเรียนที่กำลังสอบอยู่ทั้งหมด (${scopeText}) จำนวน ${activeCount} คน ใช่หรือไม่?\n\n(ประวัติผู้ที่ส่งข้อสอบแล้วจะยังคงเดิม)`)) return;
+      });
+    }
 
-        const btn = document.getElementById('btn-force-logout-all');
-        btn.disabled = true;
-        btn.innerText = 'กำลังสั่งล็อกเอาต์...';
-        try {
-          const r = await transport.forceLogoutAll({ teacherPin: currentTeacherPin, classroomFilter: roomFilter, examId: examFilter });
-          alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
-        } catch (err) {
-          alert('❌ เกิดข้อผิดพลาด: ' + err.message);
-        } finally {
-          btn.disabled = false;
-          btn.innerText = '🔴 สั่งล็อกเอาต์ทั้งหมด';
-        }
-        await loadRosterSessions();
-      };
+    async function handleForceLogoutAllClick() {
+      const roomFilter = document.getElementById('filter-classroom').value || 'ALL';
+      const examFilter = document.getElementById('filter-exam-set').value || 'ALL';
+      const scopeText = `${roomFilter === 'ALL' ? 'ทุกห้องเรียน' : `เฉพาะห้อง ${roomFilter}`} • ${examFilter === 'ALL' ? 'ทุกชุดข้อสอบ' : `ชุด ${examFilter}`}`;
+      const visible = filterProctoringRoster(rosterStudents, { classroom: roomFilter, examFilter });
+      const activeCount = visible.filter((s) =>
+        s.isOnline && (examFilter === 'ALL' || !s.activeExamId || s.activeExamId === examFilter)
+      ).length;
+      if (activeCount === 0) {
+        alert(`ไม่มีนักเรียนที่กำลังสอบอยู่ใน ${scopeText} ครับ`);
+        return;
+      }
+      if (!confirm(`ยืนยันสั่งล็อกเอาต์นักเรียนที่กำลังสอบอยู่ทั้งหมด (${scopeText}) จำนวน ${activeCount} คน ใช่หรือไม่?\n\n(ประวัติผู้ที่ส่งข้อสอบแล้วจะยังคงเดิม)`)) return;
 
-      document.getElementById('btn-reset-all-sessions').onclick = async () => {
-        const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
-        const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
-        const scopeText = `${roomFilter === 'ALL' ? 'ทุกห้องเรียน' : `เฉพาะห้อง ${roomFilter}`} • ${examFilter === 'ALL' ? 'ทุกชุดข้อสอบ' : `เฉพาะชุด ${examFilter}`}`;
-        const totalTargets = getFilteredRoster(roomFilter).length;
-        if (totalTargets === 0) return;
+      const btn = document.getElementById('btn-force-logout-all');
+      btn.disabled = true;
+      btn.innerText = 'กำลังสั่งล็อกเอาต์...';
+      try {
+        const r = await transport.forceLogoutAll({ teacherPin: currentTeacherPin, classroomFilter: roomFilter, examId: examFilter });
+        alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+      } catch (err) {
+        alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '🔴 สั่งล็อกเอาต์ทั้งหมด';
+      }
+      await loadRosterSessions();
+    }
 
-        if (!confirm(`⚠️ คำเตือนขั้นที่ 1: คุณต้องการ "ล้างเซสชัน" ของ ${scopeText} (${totalTargets} คน) ใช่หรือไม่?\n\nการล้างเซสชันจะเปิดสิทธิ์ให้เข้าสอบใหม่ได้ (โดยไม่ลบคะแนนเดิมในชีตผลการสอบ)`)) return;
-        if (!confirm(`⚠️ ยืนยันครั้งสุดท้าย: ดำเนินการล้างเซสชัน ${scopeText} ทันทีใช่หรือไม่?`)) return;
+    async function handleResetAllSessionsClick() {
+      const roomFilter = document.getElementById('filter-classroom').value || 'ALL';
+      const examFilter = document.getElementById('filter-exam-set').value || 'ALL';
+      const scopeText = `${roomFilter === 'ALL' ? 'ทุกห้องเรียน' : `เฉพาะห้อง ${roomFilter}`} • ${examFilter === 'ALL' ? 'ทุกชุดข้อสอบ' : `ชุด ${examFilter}`}`;
+      const visible = filterProctoringRoster(rosterStudents, { classroom: roomFilter, examFilter });
+      if (visible.length === 0) return;
 
-        const btn = document.getElementById('btn-reset-all-sessions');
-        btn.disabled = true;
-        btn.innerText = 'กำลังล้างเซสชัน...';
-        try {
-          const r = await transport.resetAllSessions({ teacherPin: currentTeacherPin, classroomFilter: roomFilter, examId: examFilter });
-          alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
-        } catch (err) {
-          alert('❌ เกิดข้อผิดพลาด: ' + err.message);
-        } finally {
-          btn.disabled = false;
-          btn.innerText = '🧹 ล้างเซสชันทั้งหมด';
-        }
-        await loadRosterSessions();
-      };
+      if (!confirm(`⚠️ คำเตือนขั้นที่ 1: คุณต้องการ "ล้างเซสชัน / สลับเครื่อง" ของ ${scopeText} (${visible.length} คน) ใช่หรือไม่?\n\nการล้างเซสชันจะเปิดสิทธิ์ให้เข้าสอบใหม่ได้ (โดยไม่ลบคะแนนเดิมในชีตผลการสอบ)`)) return;
+      if (!confirm(`⚠️ ยืนยันครั้งสุดท้าย: ดำเนินการล้างเซสชัน ${scopeText} ทันทีใช่หรือไม่?`)) return;
 
-      document.getElementById('btn-reset-session-tool').onclick = async () => {
-        const stdId = prompt('กรอกรหัสประจำตัวนักเรียนที่ต้องการปลดล็อก Session (เพื่อให้เข้าสอบจากเครื่องใหม่ได้):');
-        if (!stdId || !stdId.trim()) return;
-        const examId = (document.getElementById('session-exam-filter') && document.getElementById('session-exam-filter').value) || 'ALL';
-        try {
-          const res = await transport.resetStudentSession(stdId.trim(), currentTeacherPin, examId);
-          alert(res.ok ? ('✓ ' + res.message) : ('❌ ' + (res.error || 'ล้มเหลว')));
-        } catch (e) {
-          alert('❌ เกิดข้อผิดพลาด: ' + e.message);
-        }
-      };
+      const btn = document.getElementById('btn-reset-all-sessions');
+      btn.disabled = true;
+      btn.innerText = 'กำลังล้างเซสชัน...';
+      try {
+        const r = await transport.resetAllSessions({ teacherPin: currentTeacherPin, classroomFilter: roomFilter, examId: examFilter });
+        alert(r.ok ? ('✓ ' + r.message) : ('❌ ' + (r.error || 'ล้มเหลว')));
+      } catch (err) {
+        alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '🧹 ล้างเซสชัน / สลับเครื่องทั้งหมด';
+      }
+      await loadRosterSessions();
+    }
+
+    async function handleResetSingleByPromptClick() {
+      const stdId = prompt('กรอกรหัสประจำตัวนักเรียนที่ต้องการล้างเซสชัน / สลับเครื่อง (เพื่อเข้าสอบจากเครื่องใหม่หรือสอบซ่อม):');
+      if (!stdId || !stdId.trim()) return;
+      const examId = document.getElementById('filter-exam-set').value || 'ALL';
+      try {
+        const res = await transport.resetStudentSession(stdId.trim(), currentTeacherPin, examId);
+        alert(res.ok ? ('✓ ' + res.message) : ('❌ ' + (res.error || 'ล้มเหลว')));
+        await loadRosterSessions({ silent: true });
+      } catch (e) {
+        alert('❌ เกิดข้อผิดพลาด: ' + e.message);
+      }
     }
 
     function syncExamFilterDropdowns() {
@@ -563,19 +963,21 @@
       if ([...filterEl.options].some((o) => o.value === prevSubFilter)) {
         filterEl.value = prevSubFilter;
       }
+    }
 
-      const sessionExamFilter = document.getElementById('session-exam-filter');
-      const prevSessionFilter = sessionExamFilter.value || 'ALL';
-      sessionExamFilter.innerHTML = '<option value="ALL">ทุกชุดข้อสอบ</option>';
-      liveCatalog.forEach((ex) => {
+    function syncClassroomFilterDropdown() {
+      const filterEl = document.getElementById('filter-classroom');
+      if (!filterEl) return;
+      const prevRoom = filterEl.value || 'ALL';
+      const rooms = extractDistinctRooms(submissions, rosterStudents, liveAvailableRooms);
+      filterEl.innerHTML = '<option value="ALL">ทุกห้องเรียน</option>';
+      rooms.forEach((rm) => {
         const opt = document.createElement('option');
-        opt.value = ex.id;
-        opt.innerText = ex.id;
-        sessionExamFilter.appendChild(opt);
+        opt.value = rm;
+        opt.innerText = rm;
+        filterEl.appendChild(opt);
       });
-      if ([...sessionExamFilter.options].some((o) => o.value === prevSessionFilter)) {
-        sessionExamFilter.value = prevSessionFilter;
-      }
+      filterEl.value = rooms.includes(prevRoom) ? prevRoom : 'ALL';
     }
 
     async function loadExamCatalogForTeacher() {
@@ -920,7 +1322,6 @@
           card.appendChild(hintInp);
         }
 
-        // Bind header actions
         header.querySelector('.q-type').onchange = (ev) => {
           const newType = ev.target.value;
           q.type = newType;
@@ -1137,116 +1538,187 @@
       }
     }
 
-    function extractRoomName(rawClassroom) {
-      return parseClassroomAndNumber(rawClassroom).roomName;
-    }
-
-    function syncClassroomFilterDropdown() {
-      const filterEl = document.getElementById('filter-classroom');
-      if (!filterEl) return;
-      const prevRoom = filterEl.value || 'ALL';
-      const rooms = extractDistinctRooms(submissions, rosterStudents, liveAvailableRooms);
-      filterEl.innerHTML = '<option value="ALL">ทุกห้องเรียน</option>';
-      rooms.forEach((rm) => {
-        const opt = document.createElement('option');
-        opt.value = rm;
-        opt.innerText = rm;
-        filterEl.appendChild(opt);
-      });
-      filterEl.value = rooms.includes(prevRoom) ? prevRoom : 'ALL';
-    }
-
-    function getFilteredRoster(roomFilter) {
-      const filtered = (!roomFilter || roomFilter === 'ALL')
-        ? rosterStudents
-        : rosterStudents.filter((s) => (s.roomName || extractRoomName(s.classroom)) === roomFilter);
-      return sortRosterByStudentNumber(filtered);
-    }
-
-    async function loadRosterSessions() {
-      const tbody = document.getElementById('session-monitor-tbody');
-      const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
-      tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">กำลังโหลดรายชื่อนักเรียนและสถานะเซสชัน...</td></tr>';
+    // =========================================================================
+    // LIVE PROCTORING DASHBOARD
+    // =========================================================================
+    async function loadRosterSessions({ silent = false } = {}) {
+      if (proctorLoading) return;
+      proctorLoading = true;
+      const tbody = document.getElementById('proctoring-tbody');
+      const examFilter = document.getElementById('filter-exam-set').value || 'ALL';
+      if (!silent && rosterStudents.length === 0 && tbody) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">กำลังโหลดข้อมูลคุมสอบสด...</td></tr>';
+      }
       try {
-        const res = await transport.getRosterStatus(currentTeacherPin, examFilter);
-        if (!res.ok || !res.students) {
-          tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">โหลดข้อมูลล้มเหลว: ${res.error || 'ไม่สามารถดึงข้อมูลได้'}</td></tr>`;
+        const res = await transport.getRosterStatus(currentTeacherPin, examFilter, { scopeByExamRooms: true });
+        if (!res || !res.ok || !Array.isArray(res.students)) {
+          if (!silent && tbody) {
+            tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-rose-500">โหลดข้อมูลล้มเหลว: ${(res && res.error) || 'ไม่สามารถดึงข้อมูลได้'}</td></tr>`;
+          }
           return;
         }
-        rosterStudents = sortRosterByStudentNumber(res.students);
+        rosterStudents = res.students;
+        proctorLastRefreshMs = Date.now();
         syncClassroomFilterDropdown();
-
-        // Populate room filter dropdown preserving current selection if valid
-        const filterEl = document.getElementById('session-room-filter');
-        const prevRoom = filterEl.value || 'ALL';
-        const rooms = Array.from(new Set(rosterStudents.map(s => s.roomName || extractRoomName(s.classroom)).filter(Boolean))).sort(compareNaturalText);
-        filterEl.innerHTML = '<option value="ALL">ทุกห้องเรียน</option>';
-        rooms.forEach((rm) => {
-          const opt = document.createElement('option');
-          opt.value = rm;
-          opt.innerText = rm;
-          filterEl.appendChild(opt);
-        });
-        filterEl.value = rooms.includes(prevRoom) ? prevRoom : 'ALL';
-
         renderRosterSessions();
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-rose-500">เกิดข้อผิดพลาด: ${err.message}</td></tr>`;
+        if (!silent && tbody) {
+          tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-rose-500">เกิดข้อผิดพลาด: ${err.message}</td></tr>`;
+        }
+      } finally {
+        proctorLoading = false;
+      }
+    }
+
+    function updateProctoringBadgesAndKpis(students, examFilter) {
+      const kpi = summarizeProctoringRoster(students, examFilter);
+      document.getElementById('kpi-online').innerText = kpi.activeOnline;
+      document.getElementById('kpi-locked').innerText = kpi.locked > 0
+        ? `${kpi.locked} ถูกล็อก (${kpi.incidentAlertCount} แจ้งเตือน)`
+        : `${kpi.incidentAlertCount}`;
+      document.getElementById('kpi-submitted').innerText = kpi.submitted;
+      document.getElementById('kpi-not-started').innerText = kpi.notStarted;
+
+      const lockedCard = document.getElementById('kpi-locked-card');
+      lockedCard.className = kpi.locked > 0
+        ? 'bg-rose-50 rounded-2xl border-2 border-rose-400 p-4 shadow-sm transition-colors'
+        : 'bg-white rounded-2xl border border-slate-200 p-4 shadow-sm transition-colors';
+
+      const tabBadge = document.getElementById('proctor-lock-badge');
+      if (tabBadge) {
+        if (kpi.locked > 0) {
+          tabBadge.innerText = kpi.locked;
+          tabBadge.classList.remove('hidden');
+        } else {
+          tabBadge.classList.add('hidden');
+        }
+      }
+
+      const tsEl = document.getElementById('proctor-last-updated');
+      if (tsEl && proctorLastRefreshMs) {
+        tsEl.innerText = `อัปเดตล่าสุด ${new Date(proctorLastRefreshMs).toLocaleTimeString('th-TH')}`;
       }
     }
 
     function renderRosterSessions() {
-      const tbody = document.getElementById('session-monitor-tbody');
-      const roomFilter = document.getElementById('session-room-filter').value || 'ALL';
-      const examFilter = document.getElementById('session-exam-filter').value || 'ALL';
-      const filtered = getFilteredRoster(roomFilter);
+      const tbody = document.getElementById('proctoring-tbody');
+      const roomFilter = document.getElementById('filter-classroom').value || 'ALL';
+      const examFilter = document.getElementById('filter-exam-set').value || 'ALL';
 
-      const onlineCount = filtered.filter(s => s.isOnline).length;
-      const submittedCount = filtered.filter((s) =>
-        examFilter === 'ALL'
-          ? (s.submittedExams && s.submittedExams.length > 0)
-          : (s.submittedExams && s.submittedExams.includes(examFilter))
-      ).length;
-      document.getElementById('session-stats-badge').innerText =
-        `กำลังสอบ ${onlineCount} | ส่งแล้ว ${submittedCount} | รวม ${filtered.length} คน`;
+      const roomScoped = filterProctoringRoster(rosterStudents, { classroom: roomFilter, examFilter });
+      updateProctoringBadgesAndKpis(roomScoped, examFilter);
 
+      const filtered = filterProctoringRoster(rosterStudents, {
+        classroom: roomFilter,
+        query: proctorSearchQuery,
+        statusFilter: proctorStatusFilter,
+        examFilter
+      });
+
+      if (!tbody) return;
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">ไม่พบรายชื่อนักเรียนในกลุ่มที่เลือก</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">ไม่พบรายชื่อนักเรียนในเงื่อนไขที่เลือก</td></tr>';
         return;
       }
 
       tbody.innerHTML = '';
       filtered.forEach((st) => {
+        const kind = classifyRosterStudentState(st, examFilter);
+        const live = st.live || null;
         const tr = document.createElement('tr');
-        tr.className = 'hover:bg-slate-50 transition-colors';
+        tr.className = kind === 'LOCKED'
+          ? 'bg-rose-50/80 hover:bg-rose-100/70 transition-colors'
+          : 'hover:bg-slate-50 transition-colors';
+
         let statusBadge = '';
-        if (st.isOnline) {
-          statusBadge = `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 text-[11px]"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> ${st.status}</span>`;
-        } else if (
-          st.status === 'ส่งข้อสอบแล้ว' ||
-          st.status.startsWith('ส่งแล้ว')
-        ) {
-          statusBadge = `<span class="px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700 text-[11px]">✓ ${st.status}</span>`;
+        if (kind === 'LOCKED') {
+          statusBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold bg-rose-600 text-white text-[11px] animate-pulse">🔒 ถูกล็อกหน้าจอ</span>`;
+        } else if (kind === 'ONLINE') {
+          const pendingTxt = live && live.unlockPending ? ' (กำลังปลดล็อก...)' : '';
+          statusBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 text-[11px]"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> ${st.status}${pendingTxt}</span>`;
+        } else if (kind === 'SUBMITTED') {
+          statusBadge = `<span class="px-2.5 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700 text-[11px]">✓ ${st.status}</span>`;
         } else {
-          statusBadge = '<span class="px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-500 text-[11px]">⚪ ยังไม่เข้าสอบ</span>';
+          statusBadge = '<span class="px-2.5 py-0.5 rounded-full font-medium bg-slate-100 text-slate-500 text-[11px]">⚪ ยังไม่เข้าสอบ</span>';
         }
 
-        let actionBtn = '';
+        // Progress column
+        let progressHtml = '<span class="text-slate-300">-</span>';
+        if (live && live.totalQuestions > 0) {
+          const pct = Math.min(100, Math.round((live.answeredCount / live.totalQuestions) * 100));
+          progressHtml = `
+            <div class="w-28 space-y-1">
+              <div class="flex justify-between text-[11px] font-semibold text-slate-700">
+                <span>${live.answeredCount}/${live.totalQuestions} ข้อ</span>
+                <span>${pct}%</span>
+              </div>
+              <div class="h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div class="h-full ${kind === 'LOCKED' ? 'bg-rose-500' : 'bg-emerald-500'}" style="width:${pct}%"></div>
+              </div>
+            </div>
+          `;
+        } else if (kind === 'SUBMITTED') {
+          progressHtml = '<span class="text-blue-600 font-semibold">ส่งครบแล้ว</span>';
+        }
+
+        // Remaining clock column
+        let clockHtml = '<span class="text-slate-300">-</span>';
+        if (st.isOnline && live && live.remainingSeconds !== null && live.remainingSeconds !== undefined) {
+          const lowTime = live.remainingSeconds <= 300;
+          clockHtml = `<span class="font-mono font-bold ${lowTime ? 'text-rose-600' : 'text-slate-800'}">${formatRemainingClock(live.remainingSeconds)}</span>`;
+          if (live.stale) clockHtml += ' <span class="text-[10px] text-amber-600">(รอซิงค์)</span>';
+        }
+
+        // Incident alert column
+        let incidentHtml = '<span class="text-slate-400">ปกติ</span>';
+        if (live && live.incidentCount > 0) {
+          incidentHtml = `
+            <div class="text-rose-700 font-bold">⚠ ${live.incidentCount} ครั้ง</div>
+            ${live.lastViolationReason ? `<div class="text-[11px] text-rose-600 max-w-[180px] truncate" title="${live.lastViolationReason}">${live.lastViolationTime ? `[${live.lastViolationTime}] ` : ''}${live.lastViolationReason}</div>` : ''}
+          `;
+        }
+
+        // Actions
+        const btns = [];
+        if (kind === 'LOCKED') {
+          btns.push(`<button type="button" class="btn-remote-unlock px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-sm text-xs" data-id="${st.studentId}" data-name="${st.name}">🔓 ปลดล็อกหน้าจอสอบ</button>`);
+        }
         if (st.isOnline) {
-          actionBtn = `<button class="btn-force-logout px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-medium shadow-sm transition-colors text-xs" data-id="${st.studentId}" data-name="${st.name}">🔴 สั่งล็อกเอาต์</button>`;
+          btns.push(`<button type="button" class="btn-force-logout px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-semibold shadow-sm text-xs" data-id="${st.studentId}" data-name="${st.name}">🔴 สั่งล็อกเอาต์</button>`);
         } else {
-          const resetLabel = examFilter === 'ALL' ? '🔓 ล้างทั้งหมด' : `🔓 ล้าง (${examFilter})`;
-          actionBtn = `<button class="btn-reset-single px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded font-medium transition-colors text-xs" data-id="${st.studentId}">${resetLabel}</button>`;
+          const resetLabel = examFilter === 'ALL' ? '🧹 ล้างเซสชัน' : `🧹 ล้าง (${examFilter})`;
+          btns.push(`<button type="button" class="btn-reset-single px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg font-semibold text-xs" data-id="${st.studentId}">${resetLabel}</button>`);
         }
 
         tr.innerHTML = `
-          <td class="p-2.5 font-mono font-bold text-slate-700">${st.studentId}</td>
-          <td class="p-2.5 font-semibold text-slate-800">${st.name}</td>
-          <td class="p-2.5 text-slate-500">${st.classroom}</td>
-          <td class="p-2.5">${statusBadge}</td>
-          <td class="p-2.5 text-right space-x-1">${actionBtn}</td>
+          <td class="p-3">
+            <div class="font-bold text-slate-800">${st.name}</div>
+            <div class="text-[11px] text-slate-500 font-mono">${st.studentId} • ${st.classroom}</div>
+          </td>
+          <td class="p-3">${statusBadge}</td>
+          <td class="p-3">${progressHtml}</td>
+          <td class="p-3">${clockHtml}</td>
+          <td class="p-3">${incidentHtml}</td>
+          <td class="p-3 text-right space-x-1 space-y-1">${btns.join('')}</td>
         `;
         tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll('.btn-remote-unlock').forEach((btn) => {
+        btn.onclick = async () => {
+          const sid = btn.getAttribute('data-id');
+          const sname = btn.getAttribute('data-name');
+          if (!confirm(`ยืนยันสั่งปลดล็อกหน้าจอสอบทางไกลให้นักเรียน "${sname}" (${sid}) ใช่หรือไม่?\n\nนักเรียนจะสอบต่อได้ภายใน ~10 วินาที โดยยังเก็บประวัติหลุดจอไว้ตามจริง`)) return;
+          btn.disabled = true;
+          btn.innerText = 'กำลังส่งคำสั่ง...';
+          try {
+            const r = await transport.remoteUnlockStudent({ studentId: sid, teacherPin: currentTeacherPin });
+            if (!r.ok) alert('❌ ' + (r.error || 'ปลดล็อกไม่สำเร็จ'));
+          } catch (err) {
+            alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+          }
+          await loadRosterSessions();
+        };
       });
 
       tbody.querySelectorAll('.btn-force-logout').forEach((btn) => {
@@ -1282,10 +1754,25 @@
       });
     }
 
+    // =========================================================================
+    // SUBMISSIONS SIDEBAR & GRADING WORKSPACE
+    // =========================================================================
+    function getVisibleSubmissions() {
+      const roomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
+      return filterSubmissions(submissions, {
+        classroom: roomFilter,
+        query: subSearchQuery,
+        statusFilter: subStatusFilter,
+        examSets: liveExamSets
+      });
+    }
+
     async function loadSubmissions() {
       const examFilter = document.getElementById('filter-exam-set').value || null;
       const listEl = document.getElementById('submissions-list');
-      listEl.innerHTML = '<div class="p-4 text-xs text-slate-400 text-center">กำลังโหลดข้อมูล...</div>';
+      if (submissions.length === 0) {
+        listEl.innerHTML = '<div class="p-4 text-xs text-slate-400 text-center">กำลังโหลดข้อมูล...</div>';
+      }
 
       try {
         const res = await transport.getSubmissions(examFilter, currentTeacherPin);
@@ -1297,24 +1784,38 @@
           }
           return { ...sub, canvasImages: mergedImgs };
         });
-        submissions = sortSubmissionsByStudentNumber(mapped);
+        submissions = mapped;
         syncClassroomFilterDropdown();
         renderSubmissionsList();
+        syncStepperBar();
       } catch (err) {
         listEl.innerHTML = `<div class="p-4 text-xs text-rose-500 text-center">โหลดข้อมูลล้มเหลว: ${err.message}</div>`;
       }
+    }
+
+    function syncStepperBar() {
+      const visible = getVisibleSubmissions();
+      const nav = getSubmissionNavigation(visible, selectedSub?.submissionId || null, liveExamSets);
+      const posEl = document.getElementById('stepper-position-text');
+      const prevBtn = document.getElementById('btn-prev-student');
+      const nextBtn = document.getElementById('btn-next-student');
+      if (posEl) {
+        posEl.innerText = nav.currentIndex >= 0 ? `คนที่ ${nav.currentIndex + 1} / ${nav.total}` : `${nav.total} คน`;
+      }
+      if (prevBtn) prevBtn.disabled = !nav.prevSub;
+      if (nextBtn) nextBtn.disabled = !nav.nextSub;
     }
 
     function renderSubmissionsList() {
       const listEl = document.getElementById('submissions-list');
       listEl.innerHTML = '';
 
-      const roomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
-      const visibleSubmissions = filterAndSortSubmissions(submissions, { classroom: roomFilter });
+      const visibleSubmissions = getVisibleSubmissions();
       document.getElementById('sub-count').innerText = visibleSubmissions.length;
+      syncStepperBar();
 
       if (visibleSubmissions.length === 0) {
-        listEl.innerHTML = '<div class="p-6 text-xs text-slate-400 text-center">ยังไม่มีนักเรียนส่งข้อสอบ</div>';
+        listEl.innerHTML = '<div class="p-6 text-xs text-slate-400 text-center">ไม่พบรายชื่อผู้ส่งข้อสอบตามตัวกรอง</div>';
         return;
       }
 
@@ -1331,9 +1832,9 @@
         item.type = 'button';
         item.className = `w-full text-left p-3.5 transition-all hover:bg-slate-50 ${isSelected ? 'bg-indigo-50 border-l-4 border-indigo-600' : ''}`;
         item.innerHTML = `
-          <div class="flex items-center justify-between mb-1">
-            <span class="font-bold text-sm text-slate-800">${numberPrefix}${sub.student.name}</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${isGraded ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <span class="font-bold text-sm text-slate-800 truncate">${numberPrefix}${sub.student.name}</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold flex-shrink-0 ${isGraded ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
               ${isGraded ? `ตรวจแล้ว (${displayScore})` : 'รอตรวจ'}
             </span>
           </div>
@@ -1344,7 +1845,15 @@
             </span>
           </div>
         `;
-        item.onclick = () => selectSubmission(sub);
+        item.onclick = () => {
+          if (selectedSub && selectedSub.submissionId === sub.submissionId) {
+            if (!isDesktopViewport()) openMobileDrawer(false);
+            return;
+          }
+          if (!confirmDiscardIfDirty()) return;
+          selectSubmission(sub);
+          if (!isDesktopViewport()) openMobileDrawer(false);
+        };
         listEl.appendChild(item);
       });
     }
@@ -1359,7 +1868,7 @@
       const btn = document.getElementById('btn-export-csv');
       const classroomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
       btn.disabled = true;
-      btn.innerHTML = '<span>⏳</span> กำลังเตรียมไฟล์ CSV...';
+      btn.innerHTML = '<span>⏳</span> <span>กำลังเตรียมไฟล์...</span>';
 
       try {
         await catalogReadyPromise;
@@ -1372,7 +1881,7 @@
           return;
         }
 
-        const freshSubmissions = sortSubmissionsByStudentNumber((subRes && subRes.submissions) || []).map((sub) => {
+        const freshSubmissions = (subRes && subRes.submissions ? subRes.submissions : []).map((sub) => {
           const cached = cachedSubmissionImages.get(sub.submissionId);
           const mergedImgs = { ...(cached || {}), ...(sub.canvasImages || {}) };
           if (Object.keys(mergedImgs).length > 0) {
@@ -1382,7 +1891,7 @@
         });
 
         submissions = freshSubmissions;
-        rosterStudents = sortRosterByStudentNumber(rosterRes.students);
+        rosterStudents = rosterRes.students;
         syncClassroomFilterDropdown();
         renderSubmissionsList();
 
@@ -1414,19 +1923,24 @@
         alert('❌ นำออก CSV ไม่สำเร็จ: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.innerHTML = '<span>📥</span> นำออก CSV';
+        btn.innerHTML = '<span>📥</span> <span>นำออก CSV</span>';
       }
     }
 
     async function selectSubmission(sub) {
-      selectedSub = sub;
+      // Cleanup old ResizeObservers
+      Object.values(redPenEditors).forEach((ed) => { if (ed && ed.destroy) ed.destroy(); });
       redPenEditors = {};
+      selectedSub = sub;
       currentRubricScores = { ...(sub.rubricScores || {}) };
+      baselineRubricJson = JSON.stringify(currentRubricScores);
+      baselineComment = sub.teacherComment || '';
       renderSubmissionsList();
 
       document.getElementById('empty-selection').classList.add('hidden');
       document.getElementById('student-detail-panel').classList.remove('hidden');
       document.getElementById('save-status-msg').innerText = '';
+      document.getElementById('grading-workspace').scrollTo({ top: 0, behavior: 'smooth' });
 
       if (!liveExamSets[sub.examId] && catalogReadyPromise) {
         try { await catalogReadyPromise; } catch {}
@@ -1436,7 +1950,8 @@
       const examSet = liveExamSets[sub.examId] || EXAM_SETS[sub.examId] || { id: sub.examId, title: sub.examId, questions: [] };
       document.getElementById('det-student-name').innerText = `${sub.student.name} (${sub.student.id} - ${sub.student.classroom})`;
       document.getElementById('det-exam-meta').innerText = `ชุดข้อสอบ: ${examSet.title} • ส่งเมื่อ: ${new Date(sub.submittedAt).toLocaleString('th-TH')}`;
-      document.getElementById('teacher-comment-input').value = sub.teacherComment || '';
+      document.getElementById('teacher-comment-input').value = baselineComment;
+      refreshDirtyIndicator();
 
       // Incident logs box
       const incBox = document.getElementById('det-incident-box');
@@ -1454,7 +1969,7 @@
       const missingIndices = [];
       (examSet.questions || []).forEach((q, idx) => {
         if (q.type === 'mcq') return;
-        const hasImg = (sub.annotatedImages && sub.annotatedImages[idx]) || (sub.canvasImages && sub.canvasImages[idx]);
+        const hasImg = (sub.canvasImages && sub.canvasImages[idx]) || (sub.annotatedImages && sub.annotatedImages[idx]);
         if (!hasImg && sub.imageFileIds && sub.imageFileIds[idx]) {
           missingIndices.push(idx);
         }
@@ -1478,19 +1993,20 @@
           missingIndices.forEach((idx) => {
             const slot = document.getElementById(`bg-slot-${idx}`);
             if (!slot) return;
-            const url = (sub.annotatedImages && sub.annotatedImages[idx]) || merged[idx];
+            const url = merged[idx] || (sub.annotatedImages && sub.annotatedImages[idx]);
             if (url) {
               slot.innerHTML = `<img id="bg-img-${idx}" src="${url}" class="w-full h-full object-contain pointer-events-none select-none">`;
             } else {
               slot.innerHTML = `<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`;
             }
+            if (expandedQIdx === idx) syncExpandBackground();
           });
         }).catch(() => {
           if (token !== activeImageFetchToken || !selectedSub || selectedSub.submissionId !== sub.submissionId) return;
           missingIndices.forEach((idx) => {
             const slot = document.getElementById(`bg-slot-${idx}`);
             if (slot) {
-              slot.innerHTML = `<div class="w-full h-full flex items-center justify-center text-xs text-rose-400 pointer-events-none">โหลดภาพลายมือไม่สำเร็จ กรุณาลองกดรีเฟรช</div>`;
+              slot.innerHTML = `<div class="w-full h-full flex items-center justify-center text-xs text-rose-400 pointer-events-none">โหลดภาพลายมือไม่สำเร็จ กรุณากดรีเฟรช</div>`;
             }
           });
         });
@@ -1504,15 +2020,245 @@
       document.getElementById('det-total-score').innerText = `${calc.totalScore} / ${calc.totalMax}`;
     }
 
+    // =========================================================================
+    // DIGITAL RED PEN TOOLBAR & CANVAS SUITE (SHARED WITH FOCUS EXPAND MODAL)
+    // =========================================================================
+    function buildRedPenToolbarHtml(prefix, { showExpand = true } = {}) {
+      return `
+        <div class="flex items-center gap-1 flex-wrap">
+          <button type="button" data-rp-action="tool-pen" data-color="#ef4444" class="${prefix}-btn px-2 py-1 text-xs rounded-lg border font-bold">🔴 แดง</button>
+          <button type="button" data-rp-action="tool-pen" data-color="#16a34a" class="${prefix}-btn px-2 py-1 text-xs rounded-lg border font-bold">🟢 เขียว</button>
+          <button type="button" data-rp-action="tool-pen" data-color="#2563eb" class="${prefix}-btn px-2 py-1 text-xs rounded-lg border font-bold">🔵 น้ำเงิน</button>
+          <button type="button" data-rp-action="tool-highlighter" class="${prefix}-btn px-2 py-1 text-xs rounded-lg border font-bold">🖍 ไฮไลต์</button>
+          <button type="button" data-rp-action="tool-stamp" data-stamp="✓" class="${prefix}-btn px-2 py-1 text-xs rounded-lg border font-bold">✓</button>
+          <button type="button" data-rp-action="tool-stamp" data-stamp="✗" class="${prefix}-btn px-2 py-1 text-xs rounded-lg border font-bold">✗</button>
+          <button type="button" data-rp-action="tool-eraser" class="${prefix}-btn px-2 py-1 text-xs rounded-lg border font-bold">🧹 ยางลบ</button>
+        </div>
+        <div class="flex items-center gap-1 flex-wrap">
+          <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white">
+            <button type="button" data-rp-action="width" data-width="2" class="${prefix}-wbtn px-2 py-1 text-[11px] font-bold">S</button>
+            <button type="button" data-rp-action="width" data-width="3.5" class="${prefix}-wbtn px-2 py-1 text-[11px] font-bold border-x border-slate-200">M</button>
+            <button type="button" data-rp-action="width" data-width="6" class="${prefix}-wbtn px-2 py-1 text-[11px] font-bold">L</button>
+          </div>
+          <button type="button" data-rp-action="toggle-finger" class="${prefix}-finger px-2.5 py-1 text-xs rounded-lg border font-bold">✍ วาดด้วยนิ้ว</button>
+          <button type="button" data-rp-action="undo" class="${prefix}-undo px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40">↩</button>
+          <button type="button" data-rp-action="redo" class="${prefix}-redo px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40">↪</button>
+          <button type="button" data-rp-action="clear" class="${prefix}-clear px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-rose-50 text-rose-700 font-semibold">ล้างหมึก</button>
+          ${showExpand ? `<button type="button" data-rp-action="expand" class="${prefix}-expand px-2.5 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold">⛶ ขยายเต็มจอ</button>` : ''}
+        </div>
+      `;
+    }
+
+    function syncAllToolbarsUi() {
+      document.querySelectorAll('[data-rp-action]').forEach((btn) => {
+        const act = btn.dataset.rpAction;
+        if (act === 'tool-pen') {
+          const active = penPrefs.tool === 'pen' && penPrefs.color === btn.dataset.color;
+          btn.className = active
+            ? 'px-2 py-1 text-xs rounded-lg border border-slate-900 bg-slate-900 text-white font-bold shadow-sm'
+            : 'px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold';
+        } else if (act === 'tool-highlighter') {
+          const active = penPrefs.tool === 'highlighter';
+          btn.className = active
+            ? 'px-2 py-1 text-xs rounded-lg border border-amber-500 bg-amber-400 text-slate-900 font-bold shadow-sm'
+            : 'px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold';
+        } else if (act === 'tool-stamp') {
+          const active = penPrefs.tool === 'stamp' && penPrefs.stamp === btn.dataset.stamp;
+          btn.className = active
+            ? 'px-2.5 py-1 text-xs rounded-lg border border-indigo-600 bg-indigo-600 text-white font-bold shadow-sm'
+            : 'px-2.5 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-bold';
+        } else if (act === 'tool-eraser') {
+          const active = penPrefs.tool === 'eraser';
+          btn.className = active
+            ? 'px-2 py-1 text-xs rounded-lg border border-rose-600 bg-rose-600 text-white font-bold shadow-sm'
+            : 'px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold';
+        } else if (act === 'width') {
+          const active = Number(btn.dataset.width) === penPrefs.width;
+          btn.className = active
+            ? 'px-2 py-1 text-[11px] font-bold bg-indigo-600 text-white border-x border-indigo-600'
+            : 'px-2 py-1 text-[11px] font-semibold bg-white text-slate-600 hover:bg-slate-100 border-x border-slate-200';
+        } else if (act === 'toggle-finger') {
+          btn.className = penPrefs.allowFingerDraw
+            ? 'px-2.5 py-1 text-xs rounded-lg border border-emerald-600 bg-emerald-600 text-white font-bold shadow-sm'
+            : 'px-2.5 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 font-semibold';
+          btn.innerText = penPrefs.allowFingerDraw ? '✍ วาดด้วยนิ้ว: เปิด' : '🖊 เฉพาะปากกา';
+        }
+      });
+
+      Object.values(redPenEditors).forEach((ed) => {
+        if (ed && ed.syncTouchPolicy) ed.syncTouchPolicy();
+      });
+      const expandCvs = document.getElementById('expand-redpen-canvas');
+      if (expandCvs) {
+        expandCvs.classList.toggle('redpen-canvas-finger', penPrefs.allowFingerDraw);
+        expandCvs.classList.toggle('redpen-canvas-stylus', !penPrefs.allowFingerDraw);
+      }
+    }
+
+    function bindRedPenToolbarActions(containerEl, idx, { onMutate, onExpand } = {}) {
+      const ed = () => redPenEditors[idx];
+      containerEl.querySelectorAll('[data-rp-action]').forEach((btn) => {
+        btn.onclick = () => {
+          const act = btn.dataset.rpAction;
+          if (act === 'tool-pen') {
+            penPrefs.tool = 'pen';
+            penPrefs.color = btn.dataset.color;
+          } else if (act === 'tool-highlighter') {
+            penPrefs.tool = 'highlighter';
+          } else if (act === 'tool-stamp') {
+            penPrefs.tool = 'stamp';
+            penPrefs.stamp = btn.dataset.stamp;
+          } else if (act === 'tool-eraser') {
+            penPrefs.tool = 'eraser';
+          } else if (act === 'width') {
+            penPrefs.width = Number(btn.dataset.width);
+          } else if (act === 'toggle-finger') {
+            penPrefs.allowFingerDraw = !penPrefs.allowFingerDraw;
+          } else if (act === 'undo') {
+            if (ed()) ed().undo();
+          } else if (act === 'redo') {
+            if (ed()) ed().redo();
+          } else if (act === 'clear') {
+            if (ed() && ed().hasInk() && confirm('ต้องการล้างเส้นปากกาแดงทั้งหมดในข้อนี้ใช่หรือไม่?')) {
+              ed().clear();
+            }
+          } else if (act === 'expand' && onExpand) {
+            onExpand();
+          }
+          syncAllToolbarsUi();
+          if (onMutate) onMutate();
+        };
+      });
+    }
+
+    function attachInteractiveRedPenCanvas(cvs, model, onInkChanged) {
+      const ctx = cvs.getContext('2d');
+      let drawing = false;
+      let curItem = null;
+      let lastErasedAt = 0;
+
+      function syncSizeAndRedraw() {
+        const parent = cvs.parentElement;
+        if (!parent) return;
+        const rect = parent.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const nextW = Math.max(1, Math.round(rect.width * dpr));
+        const nextH = Math.max(1, Math.round(rect.height * dpr));
+        if (cvs.width !== nextW || cvs.height !== nextH) {
+          cvs.width = nextW;
+          cvs.height = nextH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, rect.width, rect.height);
+        renderRedPenItems(ctx, model.getItems(), rect.width, rect.height);
+        if (curItem) {
+          renderRedPenItems(ctx, [curItem], rect.width, rect.height);
+        }
+      }
+
+      function getNormPos(e) {
+        const r = cvs.getBoundingClientRect();
+        const x = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+        const y = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
+        return { x, y };
+      }
+
+      cvs.onpointerdown = (e) => {
+        if (!isPointerAllowedForRedPen(e.pointerType, penPrefs.allowFingerDraw)) {
+          return;
+        }
+        e.preventDefault();
+        const pos = getNormPos(e);
+
+        if (penPrefs.tool === 'stamp') {
+          const stampColor = penPrefs.stamp === '✓' ? '#16a34a' : '#ef4444';
+          model.pushItem({
+            tool: 'stamp',
+            stamp: penPrefs.stamp,
+            color: stampColor,
+            size: Math.max(18, penPrefs.width * 7),
+            x: pos.x,
+            y: pos.y
+          });
+          syncSizeAndRedraw();
+          if (onInkChanged) onInkChanged();
+          return;
+        }
+
+        if (penPrefs.tool === 'eraser') {
+          drawing = true;
+          try { cvs.setPointerCapture(e.pointerId); } catch {}
+          if (model.eraseNear(pos.x, pos.y, 0.032)) {
+            syncSizeAndRedraw();
+            if (onInkChanged) onInkChanged();
+          }
+          return;
+        }
+
+        drawing = true;
+        try { cvs.setPointerCapture(e.pointerId); } catch {}
+        curItem = {
+          tool: penPrefs.tool === 'highlighter' ? 'highlighter' : 'pen',
+          color: penPrefs.tool === 'highlighter' ? '#facc15' : penPrefs.color,
+          width: penPrefs.width,
+          points: [pos]
+        };
+        syncSizeAndRedraw();
+      };
+
+      cvs.onpointermove = (e) => {
+        if (!drawing) return;
+        const pos = getNormPos(e);
+        if (penPrefs.tool === 'eraser') {
+          const now = Date.now();
+          if (now - lastErasedAt > 16 && model.eraseNear(pos.x, pos.y, 0.032)) {
+            lastErasedAt = now;
+            syncSizeAndRedraw();
+            if (onInkChanged) onInkChanged();
+          }
+          return;
+        }
+        if (!curItem) return;
+        curItem.points.push(pos);
+        syncSizeAndRedraw();
+      };
+
+      const endDraw = () => {
+        if (!drawing) return;
+        drawing = false;
+        if (curItem && curItem.points.length > 0) {
+          model.pushItem(curItem);
+          curItem = null;
+          syncSizeAndRedraw();
+          if (onInkChanged) onInkChanged();
+        }
+        curItem = null;
+      };
+      cvs.onpointerup = endDraw;
+      cvs.onpointercancel = endDraw;
+
+      let ro = null;
+      if (typeof ResizeObserver !== 'undefined' && cvs.parentElement) {
+        ro = new ResizeObserver(() => syncSizeAndRedraw());
+        ro.observe(cvs.parentElement);
+      }
+      requestAnimationFrame(syncSizeAndRedraw);
+
+      return {
+        redraw: syncSizeAndRedraw,
+        destroy: () => { if (ro) ro.disconnect(); }
+      };
+    }
+
     function renderGradingQuestions(examSet, sub, pendingImageSet = new Set()) {
       const container = document.getElementById('grading-questions-container');
       container.innerHTML = '';
 
       examSet.questions.forEach((q, idx) => {
         const ans = (sub.answers || {})[idx] || {};
-        const studentImgUrl = (sub.annotatedImages && sub.annotatedImages[idx]) || (sub.canvasImages || {})[idx];
+        const studentImgUrl = (sub.canvasImages || {})[idx] || (sub.annotatedImages && sub.annotatedImages[idx]);
 
-        // MCQ card with click-to-expand Read-Only Scratchpad Inspector (lazy-loads image on click)
         if (q.type === 'mcq') {
           const isCorrect = ans.choiceId === q.correctChoice;
           const hasScratchFile = Boolean(sub.imageFileIds && sub.imageFileIds[idx]);
@@ -1625,37 +2371,28 @@
           return;
         }
 
-        // Constructed Response Card with Interactive Red Pen Canvas
+        // Constructed Response Card with Vector Red Pen Suite
         const card = document.createElement('div');
         card.className = 'bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden';
 
-        const headerHtml = `
+        card.innerHTML = `
           <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <span class="px-2.5 py-0.5 bg-purple-100 text-purple-800 text-xs font-bold rounded-full mr-2">ข้อ ${idx + 1} (เต็ม ${q.points} คะแนน)</span>
               <span class="text-xs text-slate-600">คำตอบที่พิมพ์: <b class="text-slate-900 font-mono bg-white px-2 py-0.5 rounded border">${ans.textValue || '(ไม่ได้พิมพ์)'}</b></span>
             </div>
-            <div class="flex items-center gap-1.5" id="rubric-bar-${idx}"></div>
+            <div class="flex items-center gap-1.5 flex-wrap" id="rubric-bar-${idx}"></div>
           </div>
-          <div class="px-5 py-3 border-b border-slate-100 text-sm text-slate-700 question-prompt-math">${q.promptHtml}</div>
+          <div class="px-4 sm:px-5 py-3 border-b border-slate-100 text-sm text-slate-700 question-prompt-math">${q.promptHtml}</div>
         `;
 
-        card.innerHTML = headerHtml;
-
-        // Interactive Red Pen Area
         const canvasSection = document.createElement('div');
-        canvasSection.className = 'p-4 bg-slate-50';
+        canvasSection.className = 'p-3 sm:p-4 bg-slate-50 space-y-2.5';
         canvasSection.innerHTML = `
-          <div class="flex items-center justify-between mb-2">
-            <span class="text-xs font-bold text-rose-600">🖍 ปากกาแดงตรวจบนลายมือนักเรียน:</span>
-            <div class="flex items-center gap-1.5">
-              <button type="button" data-color="#ef4444" class="rp-color-${idx} px-2 py-1 text-xs rounded bg-rose-600 text-white font-bold">แดง</button>
-              <button type="button" data-color="#16a34a" class="rp-color-${idx} px-2 py-1 text-xs rounded bg-emerald-600 text-white font-bold">เขียว</button>
-              <button type="button" id="rp-undo-${idx}" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">↩ Undo</button>
-              <button type="button" id="rp-clear-${idx}" class="px-2 py-1 text-xs rounded border border-slate-300 bg-white hover:bg-slate-100">ล้างหมึกครู</button>
-            </div>
+          <div id="rp-toolbar-${idx}" class="flex items-center justify-between gap-2 flex-wrap">
+            ${buildRedPenToolbarHtml(`rp-${idx}`, { showExpand: true })}
           </div>
-          <div class="relative bg-white border border-slate-300 rounded-xl overflow-hidden h-[340px]">
+          <div class="relative bg-white border border-slate-300 rounded-xl overflow-hidden h-[380px] sm:h-[440px] lg:h-[480px]">
             <div id="bg-slot-${idx}" class="absolute inset-0 w-full h-full pointer-events-none select-none">
               ${studentImgUrl
                 ? `<img id="bg-img-${idx}" src="${studentImgUrl}" class="w-full h-full object-contain pointer-events-none select-none">`
@@ -1664,37 +2401,17 @@
                   : `<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้ (สามารถเขียนคอมเมนต์ด้วยปากกาแดงได้)</div>`
               }
             </div>
-            <canvas id="red-pen-canvas-${idx}" class="absolute inset-0 w-full h-full cursor-crosshair"></canvas>
+            <canvas id="red-pen-canvas-${idx}" class="absolute inset-0 w-full h-full redpen-canvas-stylus cursor-crosshair"></canvas>
           </div>
         `;
         card.appendChild(canvasSection);
         container.appendChild(card);
 
-        // Rubric quick buttons (steps of 0.5 up to q.points)
-        const rubricBar = card.querySelector(`#rubric-bar-${idx}`);
-        const scoresList = [];
-        for (let s = 0; s <= q.points; s += 0.5) scoresList.push(s);
-
-        scoresList.forEach((val) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          const isCur = Number(currentRubricScores[idx]) === val;
-          b.className = `px-2.5 py-1 rounded text-xs font-bold border transition-all ${isCur ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`;
-          b.innerText = val;
-          b.onclick = () => {
-            currentRubricScores[idx] = val;
-            rubricBar.querySelectorAll('button').forEach((btn) => {
-              btn.className = 'px-2.5 py-1 rounded text-xs font-bold border bg-white text-slate-700 border-slate-300 hover:bg-slate-100';
-            });
-            b.className = 'px-2.5 py-1 rounded text-xs font-bold border bg-indigo-600 text-white border-indigo-600';
-            updateScoreSummary(examSet, sub);
-          };
-          rubricBar.appendChild(b);
-        });
-
-        // Init Red Pen Canvas
-        setupRedPenCanvas(idx);
+        renderRubricButtonsForQuestion(card.querySelector(`#rubric-bar-${idx}`), idx, q, examSet, sub);
+        setupRedPenEditor(idx, sub, canvasSection.querySelector(`#rp-toolbar-${idx}`));
       });
+
+      syncAllToolbarsUi();
 
       if (window.renderMathInElement) {
         renderMathInElement(container, {
@@ -1704,135 +2421,285 @@
       }
     }
 
-    function setupRedPenCanvas(idx) {
-      const cvs = document.getElementById(`red-pen-canvas-${idx}`);
-      const ctx = cvs.getContext('2d');
-      const rect = cvs.parentElement.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      cvs.width = Math.max(1, rect.width) * dpr;
-      cvs.height = Math.max(1, rect.height) * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      let penColor = '#ef4444';
-      let drawing = false;
-      const strokes = [];
-      let cur = null;
-
-      cvs.addEventListener('pointerdown', (e) => {
-        drawing = true;
-        cvs.setPointerCapture(e.pointerId);
-        const r = cvs.getBoundingClientRect();
-        const x = e.clientX - r.left;
-        const y = e.clientY - r.top;
-        cur = { color: penColor, points: [{ x, y }] };
-      });
-
-      cvs.addEventListener('pointermove', (e) => {
-        if (!drawing || !cur) return;
-        const r = cvs.getBoundingClientRect();
-        const x = e.clientX - r.left;
-        const y = e.clientY - r.top;
-        const prev = cur.points[cur.points.length - 1];
-        cur.points.push({ x, y });
-        ctx.beginPath();
-        ctx.strokeStyle = cur.color;
-        ctx.lineWidth = 3;
-        ctx.moveTo(prev.x, prev.y);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-      });
-
-      const endDraw = () => {
-        if (!drawing) return;
-        drawing = false;
-        if (cur && cur.points.length > 0) strokes.push(cur);
-        cur = null;
-      };
-      cvs.addEventListener('pointerup', endDraw);
-      cvs.addEventListener('pointercancel', endDraw);
-
-      document.querySelectorAll(`.rp-color-${idx}`).forEach((btn) => {
-        btn.onclick = () => { penColor = btn.dataset.color; };
-      });
-
-      document.getElementById(`rp-undo-${idx}`).onclick = () => {
-        strokes.pop();
-        redraw();
-      };
-      document.getElementById(`rp-clear-${idx}`).onclick = () => {
-        strokes.length = 0;
-        redraw();
-      };
-
-      function redraw() {
-        const r = cvs.parentElement.getBoundingClientRect();
-        ctx.clearRect(0, 0, r.width, r.height);
-        strokes.forEach((s) => {
-          for (let i = 1; i < s.points.length; i++) {
-            ctx.beginPath();
-            ctx.strokeStyle = s.color;
-            ctx.lineWidth = 3;
-            ctx.moveTo(s.points[i - 1].x, s.points[i - 1].y);
-            ctx.lineTo(s.points[i].x, s.points[i].y);
-            ctx.stroke();
+    function renderRubricButtonsForQuestion(rubricBar, idx, q, examSet, sub) {
+      if (!rubricBar) return;
+      rubricBar.innerHTML = '';
+      for (let s = 0; s <= q.points; s += 0.5) {
+        const val = Math.round(s * 100) / 100;
+        const b = document.createElement('button');
+        b.type = 'button';
+        const isCur = Number(currentRubricScores[idx]) === val;
+        b.className = `px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${isCur ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`;
+        b.innerText = val;
+        b.onclick = () => {
+          currentRubricScores[idx] = val;
+          // Sync both inline card rubric bar and expand modal rubric bar if open
+          const inlineBar = document.getElementById(`rubric-bar-${idx}`);
+          if (inlineBar) renderRubricButtonsForQuestion(inlineBar, idx, q, examSet, sub);
+          if (expandedQIdx === idx) {
+            renderRubricButtonsForQuestion(document.getElementById('expand-rubric-bar'), idx, q, examSet, sub);
           }
-        });
+          updateScoreSummary(examSet, sub);
+          refreshDirtyIndicator();
+        };
+        rubricBar.appendChild(b);
+      }
+    }
+
+    function setupRedPenEditor(idx, sub, toolbarEl) {
+      const initialStrokes = (sub.redPenStrokes && Array.isArray(sub.redPenStrokes[idx]))
+        ? sub.redPenStrokes[idx]
+        : [];
+      const model = createRedPenStrokeModel(initialStrokes);
+      let baselineSerialized = model.serialize();
+      const cvs = document.getElementById(`red-pen-canvas-${idx}`);
+
+      function syncUndoRedoButtons() {
+        const updateBtns = (root) => {
+          if (!root) return;
+          root.querySelectorAll('[data-rp-action="undo"]').forEach((b) => { b.disabled = !model.canUndo(); });
+          root.querySelectorAll('[data-rp-action="redo"]').forEach((b) => { b.disabled = !model.canRedo(); });
+        };
+        updateBtns(toolbarEl);
+        if (expandedQIdx === idx) updateBtns(document.getElementById('expand-toolbar'));
       }
 
-      // Flatten student image + red pen ink into composite PNG
+      const onInkChanged = () => {
+        syncUndoRedoButtons();
+        refreshDirtyIndicator();
+        if (expandedQIdx === idx && expandController) expandController.redraw();
+      };
+
+      const canvasCtrl = attachInteractiveRedPenCanvas(cvs, model, onInkChanged);
+
+      bindRedPenToolbarActions(toolbarEl, idx, {
+        onMutate: () => {
+          canvasCtrl.redraw();
+          syncUndoRedoButtons();
+          refreshDirtyIndicator();
+        },
+        onExpand: () => openExpandModal(idx)
+      });
+
       redPenEditors[idx] = {
-        hasInk: () => strokes.length > 0,
+        model,
+        hasInk: () => model.hasInk(),
+        isDirty: () => model.isDirtyComparedTo(baselineSerialized),
+        markSaved: () => { baselineSerialized = model.serialize(); },
+        getItems: () => model.getItems(),
+        undo: () => {
+          if (model.undo()) {
+            canvasCtrl.redraw();
+            onInkChanged();
+          }
+        },
+        redo: () => {
+          if (model.redo()) {
+            canvasCtrl.redraw();
+            onInkChanged();
+          }
+        },
+        clear: () => {
+          if (model.clear()) {
+            canvasCtrl.redraw();
+            onInkChanged();
+          }
+        },
+        redraw: () => canvasCtrl.redraw(),
+        syncTouchPolicy: () => {
+          cvs.classList.toggle('redpen-canvas-finger', penPrefs.allowFingerDraw);
+          cvs.classList.toggle('redpen-canvas-stylus', !penPrefs.allowFingerDraw);
+        },
+        destroy: () => canvasCtrl.destroy(),
         exportCompositePng: () => {
+          const bgImg = document.getElementById(`bg-img-${idx}`);
+          const targetW = (bgImg && bgImg.naturalWidth > 0) ? Math.max(1200, bgImg.naturalWidth) : 1400;
+          const targetH = (bgImg && bgImg.naturalHeight > 0) ? Math.max(900, bgImg.naturalHeight) : 960;
           const out = document.createElement('canvas');
-          out.width = cvs.width;
-          out.height = cvs.height;
+          out.width = targetW;
+          out.height = targetH;
           const octx = out.getContext('2d');
           octx.fillStyle = '#ffffff';
-          octx.fillRect(0, 0, out.width, out.height);
-          const bgImg = document.getElementById(`bg-img-${idx}`);
+          octx.fillRect(0, 0, targetW, targetH);
           if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
-            // Draw fitted student image
-            const scale = Math.min(out.width / bgImg.naturalWidth, out.height / bgImg.naturalHeight);
+            const scale = Math.min(targetW / bgImg.naturalWidth, targetH / bgImg.naturalHeight);
             const dw = bgImg.naturalWidth * scale;
             const dh = bgImg.naturalHeight * scale;
-            octx.drawImage(bgImg, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh);
+            octx.drawImage(bgImg, (targetW - dw) / 2, (targetH - dh) / 2, dw, dh);
           }
-          octx.drawImage(cvs, 0, 0);
+          renderRedPenItems(octx, model.getItems(), targetW, targetH);
           return out.toDataURL('image/png');
         }
       };
+
+      redPenEditors[idx].syncTouchPolicy();
+      syncUndoRedoButtons();
     }
 
-    async function saveCurrentGrade() {
+    // =========================================================================
+    // FOCUS EXPAND MODAL
+    // =========================================================================
+    let expandController = null;
+
+    function syncExpandBackground() {
+      if (expandedQIdx === null || !selectedSub) return;
+      const slot = document.getElementById('expand-bg-slot');
+      const imgUrl = (selectedSub.canvasImages || {})[expandedQIdx] || (selectedSub.annotatedImages && selectedSub.annotatedImages[expandedQIdx]);
+      slot.innerHTML = imgUrl
+        ? `<img src="${imgUrl}" class="w-full h-full object-contain pointer-events-none select-none">`
+        : '<div class="w-full h-full flex items-center justify-center text-xs text-slate-300 pointer-events-none">นักเรียนไม่ได้วาดวิธีทำในข้อนี้</div>';
+    }
+
+    function renderExpandCanvas() {
+      if (expandController) expandController.redraw();
+    }
+
+    function openExpandModal(qIdx) {
+      if (!selectedSub) return;
+      const ed = redPenEditors[qIdx];
+      if (!ed) return;
+      expandedQIdx = qIdx;
+
+      const examSet = liveExamSets[selectedSub.examId] || EXAM_SETS[selectedSub.examId] || { questions: [] };
+      const q = examSet.questions[qIdx];
+      const ans = (selectedSub.answers || {})[qIdx] || {};
+
+      document.getElementById('expand-q-badge').innerText = `ข้อ ${qIdx + 1} (เต็ม ${q ? q.points : 0} คะแนน)`;
+      document.getElementById('expand-student-label').innerText = `${selectedSub.student.name} (${selectedSub.student.classroom})`;
+      document.getElementById('expand-prompt-html').innerHTML = (q && q.promptHtml) || '';
+      document.getElementById('expand-typed-answer').innerText = ans.textValue || '(ไม่ได้พิมพ์)';
+      if (window.renderMathInElement) {
+        renderMathInElement(document.getElementById('expand-prompt-drawer'), {
+          delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
+          throwOnError: false
+        });
+      }
+
+      if (q) {
+        renderRubricButtonsForQuestion(document.getElementById('expand-rubric-bar'), qIdx, q, examSet, selectedSub);
+      }
+
+      const conIndices = (examSet.questions || [])
+        .map((item, i) => (item.type !== 'mcq' ? i : -1))
+        .filter((i) => i >= 0);
+      const posInCon = conIndices.indexOf(qIdx);
+      const nextConBtn = document.getElementById('btn-expand-next-con');
+      const nextConIdx = posInCon >= 0 && posInCon < conIndices.length - 1 ? conIndices[posInCon + 1] : null;
+      nextConBtn.disabled = nextConIdx === null;
+      nextConBtn.classList.toggle('opacity-40', nextConIdx === null);
+      nextConBtn.onclick = () => {
+        if (nextConIdx !== null) openExpandModal(nextConIdx);
+      };
+
+      const expandTb = document.getElementById('expand-toolbar');
+      expandTb.innerHTML = buildRedPenToolbarHtml('rp-expand', { showExpand: false });
+      bindRedPenToolbarActions(expandTb, qIdx, {
+        onMutate: () => {
+          if (expandController) expandController.redraw();
+          ed.redraw();
+          refreshDirtyIndicator();
+        }
+      });
+
+      syncExpandBackground();
+      if (expandController) {
+        expandController.destroy();
+        expandController = null;
+      }
+
+      document.getElementById('redpen-expand-modal').classList.remove('hidden');
+
+      const expandCvs = document.getElementById('expand-redpen-canvas');
+      expandController = attachInteractiveRedPenCanvas(expandCvs, ed.model, () => {
+        ed.redraw();
+        refreshDirtyIndicator();
+        expandTb.querySelectorAll('[data-rp-action="undo"]').forEach((b) => { b.disabled = !ed.model.canUndo(); });
+        expandTb.querySelectorAll('[data-rp-action="redo"]').forEach((b) => { b.disabled = !ed.model.canRedo(); });
+      });
+      expandTb.querySelectorAll('[data-rp-action="undo"]').forEach((b) => { b.disabled = !ed.model.canUndo(); });
+      expandTb.querySelectorAll('[data-rp-action="redo"]').forEach((b) => { b.disabled = !ed.model.canRedo(); });
+      syncAllToolbarsUi();
+    }
+
+    function closeExpandModal() {
+      document.getElementById('redpen-expand-modal').classList.add('hidden');
+      if (expandController) {
+        expandController.destroy();
+        expandController = null;
+      }
+      if (expandedQIdx !== null && redPenEditors[expandedQIdx]) {
+        redPenEditors[expandedQIdx].redraw();
+      }
+      expandedQIdx = null;
+    }
+
+    // =========================================================================
+    // SAVE GRADE & VECTOR RED PEN
+    // =========================================================================
+    async function saveCurrentGrade({ advanceNext = false } = {}) {
       if (!selectedSub) return;
       const btn = document.getElementById('btn-save-grade');
+      const btnNext = document.getElementById('btn-save-and-next');
       const statusMsg = document.getElementById('save-status-msg');
       btn.disabled = true;
+      btnNext.disabled = true;
       btn.innerText = 'กำลังบันทึก...';
       statusMsg.innerText = '';
 
+      const savedSubId = selectedSub.submissionId;
+      const visibleBeforeSave = getVisibleSubmissions();
+      const navBeforeSave = getSubmissionNavigation(visibleBeforeSave, savedSubId, liveExamSets);
+
       try {
         const annotatedImages = {};
-        for (const qIdx in redPenEditors) {
-          if (redPenEditors[qIdx].hasInk()) {
-            annotatedImages[qIdx] = redPenEditors[qIdx].exportCompositePng();
+        const redPenStrokes = {};
+        for (const qIdx of Object.keys(redPenEditors)) {
+          const ed = redPenEditors[qIdx];
+          redPenStrokes[qIdx] = ed.getItems();
+          if (ed.hasInk()) {
+            annotatedImages[qIdx] = ed.exportCompositePng();
+          } else if (ed.isDirty()) {
+            // Teacher erased previously saved ink -> tell backend to clear old composite PNG
+            annotatedImages[qIdx] = null;
           }
         }
 
+        const commentText = document.getElementById('teacher-comment-input').value;
         const res = await transport.saveGrade({
-          submissionId: selectedSub.submissionId,
+          submissionId: savedSubId,
           examId: selectedSub.examId,
           rubricScores: currentRubricScores,
-          teacherComment: document.getElementById('teacher-comment-input').value,
+          teacherComment: commentText,
           annotatedImages,
+          redPenStrokes,
           teacherPin: currentTeacherPin
         });
 
         if (res.ok) {
-          statusMsg.innerText = '✓ บันทึกผลตรวจและภาพปากกาแดงเรียบร้อยแล้ว!';
+          baselineRubricJson = JSON.stringify(currentRubricScores);
+          baselineComment = commentText;
+          Object.values(redPenEditors).forEach((ed) => { if (ed && ed.markSaved) ed.markSaved(); });
+          // Refresh local submission copy so switching back or filtering updates immediately
+          selectedSub.rubricScores = { ...currentRubricScores };
+          selectedSub.teacherComment = commentText;
+          selectedSub.redPenStrokes = redPenStrokes;
+          selectedSub.gradingStatus = 'GRADED';
           await loadSubmissions();
+
+          // Re-sync selectedSub from fresh list so baselines & strokes stay aligned
+          const refreshedSub = submissions.find((s) => s.submissionId === savedSubId);
+          if (refreshedSub) selectedSub = refreshedSub;
+          refreshDirtyIndicator();
+
+          if (advanceNext) {
+            const targetNext = navBeforeSave.nextPendingSub || navBeforeSave.nextSub;
+            if (targetNext) {
+              const freshTarget = submissions.find((s) => s.submissionId === targetNext.submissionId) || targetNext;
+              await selectSubmission(freshTarget);
+              return;
+            }
+          }
+          statusMsg.innerText = '✓ บันทึกผลตรวจและภาพปากกาแดงเรียบร้อยแล้ว!';
         } else {
           alert('บันทึกไม่สำเร็จ: ' + (res.error || 'Unknown error'));
         }
@@ -1840,7 +2707,8 @@
         alert('เกิดข้อผิดพลาด: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.innerText = '💾 บันทึกคะแนนและภาพตรวจปากกาแดง';
+        btnNext.disabled = false;
+        btn.innerText = '💾 บันทึกคะแนนและภาพตรวจ';
       }
     }
   </script>

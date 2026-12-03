@@ -301,3 +301,27 @@ test('prevents duplicate concurrent submitExam calls and preserves SUBMITTED sta
   assert.equal(reloadedEngine.restoreSession(), false);
   assert.equal(storage.getItem('lockdown_exam_state_quiz_m4_1_40129'), null);
 });
+
+test('remoteUnlock transitions LOCKED back to ACTIVE while preserving incidentLogs for audit', async () => {
+  const storage = createFakeStorage();
+  const transport = createFakeTransport();
+
+  const engine = createExamEngine({
+    examId: 'quiz_m4_1',
+    durationSeconds: 3000,
+    storage,
+    transport
+  });
+
+  await engine.login({ studentId: '40130', examPin: '1234', studentName: 'วิชัย', classroom: 'ม.4/1' });
+  engine.startExam();
+  engine.handleViolation('สลับแท็บ');
+  assert.equal(engine.getState().phase, 'LOCKED');
+  assert.equal(engine.getState().incidentLogs.length, 1);
+
+  const unlockRes = engine.remoteUnlock();
+  assert.equal(unlockRes.ok, true);
+  assert.equal(unlockRes.remoteUnlocked, true);
+  assert.equal(engine.getState().phase, 'ACTIVE');
+  assert.equal(engine.getState().incidentLogs.length, 1);
+});
