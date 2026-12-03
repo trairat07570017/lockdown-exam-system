@@ -332,3 +332,173 @@ export function buildExportFilename(examId, classroomFilter = 'ALL', date = new 
   const safeRoom = classroomFilter && classroomFilter !== 'ALL' ? sanitizePart(classroomFilter, 'all') : 'all';
   return `scores_${safeExam}_${safeRoom}_${datePart}.csv`;
 }
+
+function toSubmittedTimeMs(value) {
+  if (!value) return -1;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : -1;
+}
+
+function formatScoreNum(val) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n)) return '0';
+  const rounded = Math.round(n * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+/**
+ * Build a LINE-ready plain text score report sorted by room and student number.
+ * Ungraded constructed items (PENDING_RUBRIC) count as 0 in the provisional total.
+ * If a student has multiple submissions for the same exam, the latest submission is used.
+ */
+export function buildTextScoreReport({
+  examId,
+  examSet = null,
+  allowedRooms = ['ALL'],
+  submissions = [],
+  rosterStudents = [],
+  classroomFilter = 'ALL',
+  includeUnsubmitted = true,
+  includeBreakdown = false
+}) {
+  const targetExamId = String(examId || '').trim();
+  const targetRoom = String(classroomFilter || 'ALL').trim() || 'ALL';
+  const maxInfo = getExamMaxScores(examSet);
+  const totalMax = maxInfo.totalMax !== '' && maxInfo.totalMax !== null ? maxInfo.totalMax : '';
+  const isMcqOnly = maxInfo.hasQuestionSchema && maxInfo.constructedMax === 0;
+  const examTitle = String(examSet?.title || targetExamId || 'แบบทดสอบ').trim();
+
+  // Keep latest submission per studentId
+  const latestByStudentId = new Map();
+  const anonymousSubs = [];
+  submissions.forEach((sub) => {
+    if (targetExamId && String(sub?.examId || '').trim() !== targetExamId) return;
+    const { roomName } = parseClassroomAndNumber(sub?.student?.classroom);
+    if (targetRoom !== 'ALL' && roomName !== targetRoom) return;
+
+    const sid = String(sub?.student?.id || '').trim();
+    if (!sid) {
+      anonymousSubs.push(sub);
+      return;
+    }
+    const prev = latestByStudentId.get(sid);
+    if (!prev || toSubmittedTimeMs(sub?.submittedAt) >= toSubmittedTimeMs(prev?.submittedAt)) {
+      latestByStudentId.set(sid, sub);
+    }
+  });
+
+  const submittedSubs = [...latestByStudentId.values(), ...anonymousSubs];
+  const submittedIds = new Set(latestByStudentId.keys());
+  const entries = [];
+
+  submittedSubs.forEach((sub) => {
+    const sid = String(sub?.student?.id || '').trim();
+    const { roomName, studentNumber } = parseClassroomAndNumber(sub?.student?.classroom);
+    const graded = isSubmissionEffectivelyGraded(sub, examSet);
+    const mcqScore = Number(sub?.mcqScore || 0);
+    const constructedScore = graded
+      ? (isMcqOnly ? 0 : Number(sub?.constructedScore || 0))
+      : 0;
+    const totalScore = graded
+      ? (isMcqOnly
+        ? (sub?.totalScore !== undefined && sub?.totalScore !== null ? Number(sub.totalScore) : mcqScore)
+        : Number(sub?.totalScore !== undefined && sub?.totalScore !== null ? sub.totalScore : mcqScore + constructedScore))
+      : mcqScore;
+
+    entries.push({
+      submitted: true,
+      graded,
+      roomName: roomName || 'ไม่ระบุห้อง',
+      studentNumber,
+      name: String(sub?.student?.name || sid || 'ไม่ระบุชื่อ').trim(),
+      mcqScore,
+      constructedScore,
+      totalScore,
+      sortMeta: {
+        classroom: sub?.student?.classroom,
+        roomName,
+        studentNumber,
+        studentId: sid,
+        submittedAt: sub?.submittedAt
+      }
+    });
+  });
+
+  if (includeUnsubmitted) {
+    rosterStudents.forEach((st) => {
+      const sid = String(st?.studentId || '').trim();
+      if (!sid || submittedIds.has(sid)) return;
+      const parsed = parseClassroomAndNumber(st?.classroom);
+      const roomName = String(st?.roomName || parsed.roomName || '').trim();
+      if (targetRoom !== 'ALL' && roomName !== targetRoom) return;
+      if (!isRoomEligibleForExam(roomName, allowedRooms)) return;
+
+      entries.push({
+        submitted: false,
+        graded: false,
+        roomName: roomName || 'ไม่ระบุห้อง',
+        studentNumber: parsed.studentNumber,
+        name: String(st?.name || sid).trim(),
+        mcqScore: 0,
+        constructedScore: 0,
+        totalScore: 0,
+        sortMeta: {
+          classroom: st?.classroom,
+          roomName,
+          studentNumber: parsed.studentNumber,
+          studentId: sid,
+          submittedAt: null
+        }
+      });
+    });
+  }
+
+  entries.sort((a, b) => compareByRoomAndNumber(a.sortMeta, b.sortMeta));
+
+  const headerLines = [
+    `📊 ผลคะแนน: ${examTitle}`,
+    `🏫 ห้อง: ${targetRoom === 'ALL' ? 'ทุกห้องเรียน' : targetRoom}${totalMax !== '' ? ` (เต็ม ${formatScoreNum(totalMax)} คะแนน)` : ''}`
+  ];
+
+  if (entries.length === 0) {
+    return [...headerLines, '--------------------------------', 'ยังไม่มีรายชื่อหรือผลคะแนนในเงื่อนไขที่เลือก'].join('\n');
+  }
+
+  const lines = [...headerLines, '--------------------------------'];
+  let currentRoomHeader = null;
+  let submittedCount = 0;
+
+  entries.forEach((item) => {
+    if (item.submitted) submittedCount += 1;
+    if (targetRoom === 'ALL' && item.roomName !== currentRoomHeader) {
+      if (currentRoomHeader !== null) lines.push('');
+      currentRoomHeader = item.roomName;
+      lines.push(`[ห้อง ${currentRoomHeader}]`);
+    }
+
+    const numPrefix = item.studentNumber !== null ? `เลขที่ ${item.studentNumber} ` : '';
+    if (!item.submitted) {
+      lines.push(`${numPrefix}${item.name} : ยังไม่ส่ง`);
+      return;
+    }
+
+    const totalText = totalMax !== ''
+      ? `${formatScoreNum(item.totalScore)}/${formatScoreNum(totalMax)} คะแนน`
+      : `${formatScoreNum(item.totalScore)} คะแนน`;
+
+    let breakdownText = '';
+    if (includeBreakdown && !isMcqOnly) {
+      const pendingTag = item.graded ? '' : ' [ยังไม่ตรวจข้อเขียน]';
+      breakdownText = ` (ปรนัย ${formatScoreNum(item.mcqScore)} + อัตนัย ${formatScoreNum(item.constructedScore)}${pendingTag})`;
+    }
+    lines.push(`${numPrefix}${item.name} : ${totalText}${breakdownText}`);
+  });
+
+  lines.push('--------------------------------');
+  const summaryText = includeUnsubmitted
+    ? `สรุป: ส่งแล้ว ${submittedCount}/${entries.length} คน`
+    : `สรุป: ส่งแล้วทั้งหมด ${submittedCount} คน`;
+  lines.push(summaryText);
+
+  return lines.join('\n');
+}

@@ -90,6 +90,9 @@
         </div>
         <div class="flex items-center gap-2">
           <button type="button" id="btn-refresh-subs" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">↻ รีเฟรช</button>
+          <button type="button" id="btn-open-text-report" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 shadow-sm">
+            <span>📋</span> <span>รายงานคะแนน (LINE)</span>
+          </button>
           <button type="button" id="btn-export-csv" class="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 shadow-sm">
             <span>📥</span> <span>นำออก CSV</span>
           </button>
@@ -505,17 +508,56 @@
     </div>
   </div>
 
+  <!-- LINE TEXT SCORE REPORT MODAL -->
+  <div id="text-report-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full p-5 flex flex-col max-h-[88vh] space-y-3">
+      <div class="flex items-center justify-between pb-2.5 border-b border-slate-100">
+        <div>
+          <h3 class="font-bold text-base text-slate-800 flex items-center gap-2">
+            <span>📋</span> รายงานผลคะแนนแบบข้อความ (สำหรับส่งใน LINE)
+          </h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">นักเรียนที่ยังไม่ตรวจข้อเขียนจะนับคะแนนอัตนัยเป็น 0 คะแนนและรวมกับปรนัยให้อัตโนมัติ</p>
+        </div>
+        <button type="button" id="btn-close-text-report" class="text-slate-400 hover:text-slate-600 text-lg font-bold p-1">✕</button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-4 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+        <label class="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+          <input type="checkbox" id="report-opt-unsubmitted" checked class="rounded border-slate-300 text-emerald-600">
+          <span>รวมนักเรียนที่ยังไม่ส่ง</span>
+        </label>
+        <label class="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+          <input type="checkbox" id="report-opt-breakdown" class="rounded border-slate-300 text-emerald-600">
+          <span>แสดงรายละเอียด (ปรนัย + อัตนัย)</span>
+        </label>
+      </div>
+
+      <textarea id="text-report-output" rows="14" class="flex-1 w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white font-mono text-xs sm:text-sm leading-relaxed focus:ring-2 focus:ring-emerald-500 focus:outline-none"></textarea>
+
+      <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
+        <span id="text-report-copy-status" class="text-xs font-bold text-emerald-600"></span>
+        <div class="flex items-center gap-2 ml-auto">
+          <button type="button" id="btn-close-text-report-footer" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold">ปิด</button>
+          <button type="button" id="btn-copy-text-report" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-bold shadow flex items-center gap-1.5">
+            <span>📋</span> <span>คัดลอกข้อความ (วางใน LINE)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script type="module">
-    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261203-2';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-2';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261203-2';
+    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261203-3';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-3';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261203-3';
     import {
       parseClassroomAndNumber,
       extractDistinctRooms,
       isSubmissionEffectivelyGraded,
       buildScoreCsvContent,
-      buildExportFilename
-    } from './js/teacher_export.mjs?v=20261203-2';
+      buildExportFilename,
+      buildTextScoreReport
+    } from './js/teacher_export.mjs?v=20261203-3';
     import {
       filterSubmissions,
       getSubmissionNavigation,
@@ -528,8 +570,8 @@
       renderRedPenItems,
       filterCatalogExamsForRoom,
       resolveExamSelectionForRoom
-    } from './js/teacher_ux.mjs?v=20261203-2';
-    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261203-2';
+    } from './js/teacher_ux.mjs?v=20261203-3';
+    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261203-3';
 
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
@@ -753,6 +795,12 @@
       document.getElementById('btn-refresh-subs').onclick = async () => {
         await Promise.all([loadSubmissions(), loadRosterSessions({ silent: activeMainTab !== 'proctoring' })]);
       };
+      document.getElementById('btn-open-text-report').onclick = openTextReportModal;
+      document.getElementById('btn-close-text-report').onclick = closeTextReportModal;
+      document.getElementById('btn-close-text-report-footer').onclick = closeTextReportModal;
+      document.getElementById('report-opt-unsubmitted').onchange = refreshTextReportPreview;
+      document.getElementById('report-opt-breakdown').onchange = refreshTextReportPreview;
+      document.getElementById('btn-copy-text-report').onclick = copyTextReportToClipboard;
       document.getElementById('btn-export-csv').onclick = exportScoresCsv;
 
       // Submission Search & Chips
@@ -1876,6 +1924,112 @@
       });
     }
 
+    let latestReportContext = null;
+
+    async function fetchExamReportBundle(examId) {
+      await catalogReadyPromise;
+      const [subRes, rosterRes] = await Promise.all([
+        transport.getSubmissions(examId, currentTeacherPin),
+        transport.getRosterStatus(currentTeacherPin, examId)
+      ]);
+      if (!rosterRes || !rosterRes.ok || !Array.isArray(rosterRes.students)) {
+        throw new Error('ไม่สามารถดึงรายชื่อนักเรียนจากชีตได้: ' + ((rosterRes && rosterRes.error) || 'Unknown error'));
+      }
+
+      const freshSubmissions = (subRes && subRes.submissions ? subRes.submissions : []).map((sub) => {
+        const cached = cachedSubmissionImages.get(sub.submissionId);
+        const mergedImgs = { ...(cached || {}), ...(sub.canvasImages || {}) };
+        if (Object.keys(mergedImgs).length > 0) {
+          cachedSubmissionImages.set(sub.submissionId, mergedImgs);
+        }
+        return { ...sub, canvasImages: mergedImgs };
+      });
+
+      submissions = freshSubmissions;
+      rosterStudents = rosterRes.students;
+      syncClassroomFilterDropdown();
+      renderSubmissionsList();
+
+      const catalogEntry = liveCatalog.find((x) => x.id === examId);
+      const allowedRooms = catalogEntry && Array.isArray(catalogEntry.allowedRooms) && catalogEntry.allowedRooms.length > 0
+        ? catalogEntry.allowedRooms
+        : ['ALL'];
+      const examSet = liveExamSets[examId] || EXAM_SETS[examId] || null;
+      const classroomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
+
+      return { examId, examSet, allowedRooms, submissions: freshSubmissions, rosterStudents, classroomFilter };
+    }
+
+    function refreshTextReportPreview() {
+      if (!latestReportContext) return;
+      const includeUnsubmitted = document.getElementById('report-opt-unsubmitted').checked;
+      const includeBreakdown = document.getElementById('report-opt-breakdown').checked;
+      document.getElementById('text-report-output').value = buildTextScoreReport({
+        ...latestReportContext,
+        includeUnsubmitted,
+        includeBreakdown
+      });
+      document.getElementById('text-report-copy-status').innerText = '';
+    }
+
+    function closeTextReportModal() {
+      document.getElementById('text-report-modal').classList.add('hidden');
+    }
+
+    async function openTextReportModal() {
+      const examId = document.getElementById('filter-exam-set').value || '';
+      if (!examId) {
+        alert('กรุณาเลือกชุดข้อสอบที่ต้องการสร้างรายงานคะแนนก่อนครับ (ไม่สามารถสร้างรายงานขณะเลือก "ทุกชุดข้อสอบ" ได้)');
+        return;
+      }
+
+      const btn = document.getElementById('btn-open-text-report');
+      btn.disabled = true;
+      btn.innerHTML = '<span>⏳</span> <span>กำลังสร้างรายงาน...</span>';
+      try {
+        latestReportContext = await fetchExamReportBundle(examId);
+        refreshTextReportPreview();
+        document.getElementById('text-report-modal').classList.remove('hidden');
+      } catch (err) {
+        alert('❌ สร้างรายงานไม่สำเร็จ: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>📋</span> <span>รายงานคะแนน (LINE)</span>';
+      }
+    }
+
+    async function copyTextReportToClipboard() {
+      const area = document.getElementById('text-report-output');
+      const statusEl = document.getElementById('text-report-copy-status');
+      const text = area ? area.value : '';
+      if (!text) return;
+
+      let copied = false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied && area) {
+        area.focus();
+        area.select();
+        area.setSelectionRange(0, text.length);
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          copied = false;
+        }
+      }
+      if (statusEl) {
+        statusEl.innerText = copied
+          ? '✓ คัดลอกข้อความเรียบร้อยแล้ว! นำไปวางใน LINE ได้เลย'
+          : '⚠ กรุณาแตะค้างที่กล่องข้อความเพื่อเลือกทั้งหมดและคัดลอก';
+      }
+    }
+
     async function exportScoresCsv() {
       const examId = document.getElementById('filter-exam-set').value || '';
       if (!examId) {
@@ -1884,55 +2038,18 @@
       }
 
       const btn = document.getElementById('btn-export-csv');
-      const classroomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
       btn.disabled = true;
       btn.innerHTML = '<span>⏳</span> <span>กำลังเตรียมไฟล์...</span>';
 
       try {
-        await catalogReadyPromise;
-        const [subRes, rosterRes] = await Promise.all([
-          transport.getSubmissions(examId, currentTeacherPin),
-          transport.getRosterStatus(currentTeacherPin, examId)
-        ]);
-        if (!rosterRes || !rosterRes.ok || !Array.isArray(rosterRes.students)) {
-          alert('❌ ไม่สามารถดึงรายชื่อนักเรียนจากชีตได้: ' + ((rosterRes && rosterRes.error) || 'Unknown error'));
-          return;
-        }
-
-        const freshSubmissions = (subRes && subRes.submissions ? subRes.submissions : []).map((sub) => {
-          const cached = cachedSubmissionImages.get(sub.submissionId);
-          const mergedImgs = { ...(cached || {}), ...(sub.canvasImages || {}) };
-          if (Object.keys(mergedImgs).length > 0) {
-            cachedSubmissionImages.set(sub.submissionId, mergedImgs);
-          }
-          return { ...sub, canvasImages: mergedImgs };
-        });
-
-        submissions = freshSubmissions;
-        rosterStudents = rosterRes.students;
-        syncClassroomFilterDropdown();
-        renderSubmissionsList();
-
-        const catalogEntry = liveCatalog.find((x) => x.id === examId);
-        const allowedRooms = catalogEntry && Array.isArray(catalogEntry.allowedRooms) && catalogEntry.allowedRooms.length > 0
-          ? catalogEntry.allowedRooms
-          : ['ALL'];
-        const examSet = liveExamSets[examId] || EXAM_SETS[examId] || null;
-
-        const csvContent = buildScoreCsvContent({
-          examId,
-          examSet,
-          allowedRooms,
-          submissions: freshSubmissions,
-          rosterStudents,
-          classroomFilter
-        });
+        const bundle = await fetchExamReportBundle(examId);
+        const csvContent = buildScoreCsvContent(bundle);
 
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = buildExportFilename(examId, classroomFilter);
+        a.download = buildExportFilename(bundle.examId, bundle.classroomFilter);
         document.body.appendChild(a);
         a.click();
         a.remove();

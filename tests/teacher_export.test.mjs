@@ -10,6 +10,7 @@ import {
   buildScoreExportRows,
   buildScoreCsvContent,
   buildExportFilename,
+  buildTextScoreReport,
   CSV_HEADERS
 } from '../js/teacher_export.mjs';
 
@@ -218,4 +219,98 @@ test('buildExportFilename sanitizes slashes and formats date', () => {
   const dt = new Date(2026, 11, 2); // 2026-12-02
   assert.equal(buildExportFilename('midterm_m5_add', 'ม.5/1', dt), 'scores_midterm_m5_add_ม.5-1_2026-12-02.csv');
   assert.equal(buildExportFilename('midterm_m5_add', 'ALL', dt), 'scores_midterm_m5_add_all_2026-12-02.csv');
+});
+
+test('buildTextScoreReport treats ungraded constructed items as 0, uses latest retake, sorts naturally, and respects toggles', () => {
+  const examSet = {
+    id: 'midterm_m5',
+    title: 'กลางภาค คณิตเพิ่มเติม ม.5',
+    questions: [
+      { id: 1, type: 'mcq', points: 10 },
+      { id: 2, type: 'constructed', points: 5 }
+    ]
+  };
+
+  const rosterStudents = [
+    { studentId: '5001', name: 'สมชาย รักเรียน', classroom: 'ม.5/1 เลขที่ 1', roomName: 'ม.5/1' },
+    { studentId: '5002', name: 'มานี มีนา', classroom: 'ม.5/1 เลขที่ 2', roomName: 'ม.5/1' },
+    { studentId: '5010', name: 'ปิติ ใจดี', classroom: 'ม.5/1 เลขที่ 10', roomName: 'ม.5/1' },
+    { studentId: '5020', name: 'ชูใจ อีกห้อง', classroom: 'ม.5/2 เลขที่ 1', roomName: 'ม.5/2' }
+  ];
+
+  const submissions = [
+    // Student 5001 submitted twice -> latest (02:30Z) should win over old (02:00Z)
+    {
+      submissionId: 's1_old',
+      examId: 'midterm_m5',
+      submittedAt: '2026-12-02T02:00:00Z',
+      student: { id: '5001', name: 'สมชาย รักเรียน', classroom: 'ม.5/1 เลขที่ 1' },
+      mcqScore: 4,
+      constructedScore: 1,
+      totalScore: 5,
+      gradingStatus: 'GRADED'
+    },
+    {
+      submissionId: 's1_new',
+      examId: 'midterm_m5',
+      submittedAt: '2026-12-02T02:30:00Z',
+      student: { id: '5001', name: 'สมชาย รักเรียน', classroom: 'ม.5/1 เลขที่ 1' },
+      mcqScore: 8,
+      constructedScore: 4.5,
+      totalScore: 12.5,
+      gradingStatus: 'GRADED'
+    },
+    // Student 5002 is PENDING_RUBRIC -> ungraded constructed counts as 0 -> total = mcqScore (7)
+    {
+      submissionId: 's2',
+      examId: 'midterm_m5',
+      submittedAt: '2026-12-02T02:45:00Z',
+      student: { id: '5002', name: 'มานี มีนา', classroom: 'ม.5/1 เลขที่ 2' },
+      mcqScore: 7,
+      constructedScore: 0,
+      totalScore: 7,
+      gradingStatus: 'PENDING_RUBRIC'
+    }
+  ];
+
+  // Single room with unsubmitted included, compact format
+  const report = buildTextScoreReport({
+    examId: 'midterm_m5',
+    examSet,
+    allowedRooms: ['ม.5/1', 'ม.5/2'],
+    submissions,
+    rosterStudents,
+    classroomFilter: 'ม.5/1',
+    includeUnsubmitted: true,
+    includeBreakdown: false
+  });
+
+  const expectedSingleRoom = [
+    '📊 ผลคะแนน: กลางภาค คณิตเพิ่มเติม ม.5',
+    '🏫 ห้อง: ม.5/1 (เต็ม 15 คะแนน)',
+    '--------------------------------',
+    'เลขที่ 1 สมชาย รักเรียน : 12.5/15 คะแนน',
+    'เลขที่ 2 มานี มีนา : 7/15 คะแนน',
+    'เลขที่ 10 ปิติ ใจดี : ยังไม่ส่ง',
+    '--------------------------------',
+    'สรุป: ส่งแล้ว 2/3 คน'
+  ].join('\n');
+  assert.equal(report, expectedSingleRoom);
+
+  // Exclude unsubmitted + include breakdown across ALL rooms
+  const reportAllBreakdown = buildTextScoreReport({
+    examId: 'midterm_m5',
+    examSet,
+    allowedRooms: ['ม.5/1', 'ม.5/2'],
+    submissions,
+    rosterStudents,
+    classroomFilter: 'ALL',
+    includeUnsubmitted: false,
+    includeBreakdown: true
+  });
+  assert.ok(reportAllBreakdown.includes('[ห้อง ม.5/1]'));
+  assert.ok(reportAllBreakdown.includes('เลขที่ 1 สมชาย รักเรียน : 12.5/15 คะแนน (ปรนัย 8 + อัตนัย 4.5)'));
+  assert.ok(reportAllBreakdown.includes('เลขที่ 2 มานี มีนา : 7/15 คะแนน (ปรนัย 7 + อัตนัย 0 [ยังไม่ตรวจข้อเขียน])'));
+  assert.ok(!reportAllBreakdown.includes('ปิติ ใจดี'));
+  assert.ok(reportAllBreakdown.includes('สรุป: ส่งแล้วทั้งหมด 2 คน'));
 });
