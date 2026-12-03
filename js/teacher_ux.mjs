@@ -9,7 +9,8 @@ import {
   parseClassroomAndNumber,
   sortSubmissionsByStudentNumber,
   sortRosterByStudentNumber,
-  isSubmissionEffectivelyGraded
+  isSubmissionEffectivelyGraded,
+  isRoomEligibleForExam
 } from './teacher_export.mjs';
 
 export function getSubmissionIncidentCount(sub) {
@@ -364,4 +365,33 @@ export function renderRedPenItems(ctx, items = [], width, height) {
     ctx.stroke();
     ctx.restore();
   });
+}
+
+export function filterCatalogExamsForRoom(catalog = [], classroom = 'ALL') {
+  const targetRoom = String(classroom || 'ALL').trim() || 'ALL';
+  if (targetRoom === 'ALL') {
+    return [...catalog];
+  }
+  return catalog.filter((ex) => {
+    const allowed = Array.isArray(ex?.allowedRooms) && ex.allowedRooms.length > 0 ? ex.allowedRooms : ['ALL'];
+    return isRoomEligibleForExam(targetRoom, allowed);
+  });
+}
+
+export function resolveExamSelectionForRoom(
+  catalog = [],
+  classroom = 'ALL',
+  currentExamId = '',
+  { autoPickSingle = false } = {}
+) {
+  const eligible = filterCatalogExamsForRoom(catalog, classroom);
+  const cleanCurrent = String(currentExamId || '').trim();
+
+  if (cleanCurrent && eligible.some((ex) => ex.id === cleanCurrent)) {
+    return cleanCurrent;
+  }
+  if (String(classroom || 'ALL').trim() !== 'ALL' && eligible.length === 1 && (autoPickSingle || cleanCurrent !== '')) {
+    return eligible[0].id;
+  }
+  return '';
 }

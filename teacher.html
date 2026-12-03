@@ -81,11 +81,11 @@
       <!-- Tier 2: Shared Context Filters (Grading & Live Proctoring) -->
       <div id="shared-filter-bar" class="px-3 sm:px-5 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-2 flex-wrap flex-1 min-w-0">
-          <select id="filter-exam-set" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold text-slate-700 max-w-[260px]">
-            <option value="">ทุกชุดข้อสอบ</option>
-          </select>
           <select id="filter-classroom" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold text-slate-700">
             <option value="ALL">ทุกห้องเรียน</option>
+          </select>
+          <select id="filter-exam-set" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold text-slate-700 max-w-[260px]">
+            <option value="">ทุกชุดข้อสอบ</option>
           </select>
         </div>
         <div class="flex items-center gap-2">
@@ -504,16 +504,16 @@
   </div>
 
   <script type="module">
-    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261203-1';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-1';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261203-1';
+    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261203-2';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-2';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261203-2';
     import {
       parseClassroomAndNumber,
       extractDistinctRooms,
       isSubmissionEffectivelyGraded,
       buildScoreCsvContent,
       buildExportFilename
-    } from './js/teacher_export.mjs?v=20261203-1';
+    } from './js/teacher_export.mjs?v=20261203-2';
     import {
       filterSubmissions,
       getSubmissionNavigation,
@@ -523,8 +523,10 @@
       formatRemainingClock,
       isPointerAllowedForRedPen,
       createRedPenStrokeModel,
-      renderRedPenItems
-    } from './js/teacher_ux.mjs?v=20261203-1';
+      renderRedPenItems,
+      filterCatalogExamsForRoom,
+      resolveExamSelectionForRoom
+    } from './js/teacher_ux.mjs?v=20261203-2';
 
     const gasUrl = getSavedGasUrl();
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
@@ -731,13 +733,19 @@
       document.getElementById('btn-inline-open-drawer').onclick = () => openMobileDrawer(true);
       window.addEventListener('resize', syncSidebarVisibility);
 
-      // Shared Filters
+      // Shared Filters (Classroom on left scopes Exam Set on right)
+      document.getElementById('filter-classroom').onchange = async () => {
+        const prevExamId = document.getElementById('filter-exam-set').value || '';
+        const nextExamId = syncExamFilterDropdowns({ autoPickSingle: true });
+        if (nextExamId !== prevExamId) {
+          await Promise.all([loadSubmissions(), loadRosterSessions({ silent: activeMainTab !== 'proctoring' })]);
+        } else {
+          renderSubmissionsList();
+          renderRosterSessions();
+        }
+      };
       document.getElementById('filter-exam-set').onchange = async () => {
         await Promise.all([loadSubmissions(), loadRosterSessions({ silent: activeMainTab !== 'proctoring' })]);
-      };
-      document.getElementById('filter-classroom').onchange = () => {
-        renderSubmissionsList();
-        renderRosterSessions();
       };
       document.getElementById('btn-refresh-subs').onclick = async () => {
         await Promise.all([loadSubmissions(), loadRosterSessions({ silent: activeMainTab !== 'proctoring' })]);
@@ -950,19 +958,26 @@
       }
     }
 
-    function syncExamFilterDropdowns() {
+    function syncExamFilterDropdowns({ autoPickSingle = false } = {}) {
       const filterEl = document.getElementById('filter-exam-set');
-      const prevSubFilter = filterEl.value;
-      filterEl.innerHTML = '<option value="">ทุกชุดข้อสอบ</option>';
-      liveCatalog.forEach((ex) => {
+      const roomFilter = (document.getElementById('filter-classroom') && document.getElementById('filter-classroom').value) || 'ALL';
+      const prevSubFilter = filterEl.value || '';
+      const eligibleExams = filterCatalogExamsForRoom(liveCatalog, roomFilter);
+
+      const defaultOptLabel = roomFilter === 'ALL'
+        ? 'ทุกชุดข้อสอบ'
+        : `ทุกชุดข้อสอบ (สำหรับห้อง ${roomFilter})`;
+      filterEl.innerHTML = `<option value="">${defaultOptLabel}</option>`;
+      eligibleExams.forEach((ex) => {
         const opt = document.createElement('option');
         opt.value = ex.id;
         opt.innerText = `${ex.id} — ${ex.title}`;
         filterEl.appendChild(opt);
       });
-      if ([...filterEl.options].some((o) => o.value === prevSubFilter)) {
-        filterEl.value = prevSubFilter;
-      }
+
+      const resolved = resolveExamSelectionForRoom(liveCatalog, roomFilter, prevSubFilter, { autoPickSingle });
+      filterEl.value = [...filterEl.options].some((o) => o.value === resolved) ? resolved : '';
+      return filterEl.value;
     }
 
     function syncClassroomFilterDropdown() {
@@ -987,8 +1002,8 @@
           liveCatalog = res.exams || [];
           liveAvailableRooms = res.availableRooms || [];
           liveExamSets = { ...EXAM_SETS, ...(res.examSets || {}) };
-          syncExamFilterDropdowns();
           syncClassroomFilterDropdown();
+          syncExamFilterDropdowns();
           renderExamCatalogTable();
           renderRoomCheckboxes(collectSelectedAllowedRooms());
           renderSubmissionsList();

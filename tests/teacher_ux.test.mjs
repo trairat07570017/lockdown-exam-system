@@ -8,7 +8,9 @@ import {
   filterProctoringRoster,
   formatRemainingClock,
   isPointerAllowedForRedPen,
-  createRedPenStrokeModel
+  createRedPenStrokeModel,
+  filterCatalogExamsForRoom,
+  resolveExamSelectionForRoom
 } from '../js/teacher_ux.mjs';
 
 test('filterSubmissions filters by classroom, search query (name/id/number), and status chips while sorting by room+number', () => {
@@ -181,4 +183,34 @@ test('Red Pen vector model supports Stylus-Only guard, eraser, stamps, undo/redo
   assert.equal(model.hasInk(), false);
   assert.equal(model.undo(), true);
   assert.equal(model.getItems().length, 1);
+});
+
+test('filterCatalogExamsForRoom and resolveExamSelectionForRoom filter exams for selected room and auto-pick single match', () => {
+  const catalog = [
+    { id: 'quiz_m4_1', title: 'M4 Quiz', allowedRooms: ['ม.4/1', 'ม.4/2'] },
+    { id: 'quiz_m5_only', title: 'M5 Only', allowedRooms: ['ม.5/1'] },
+    { id: 'shared_all', title: 'All Rooms', allowedRooms: ['ALL'] }
+  ];
+
+  // ALL rooms -> all 3 exams
+  assert.deepEqual(filterCatalogExamsForRoom(catalog, 'ALL').map((e) => e.id), ['quiz_m4_1', 'quiz_m5_only', 'shared_all']);
+
+  // Specific room ม.5/1 -> M5 Only + All Rooms (hides M4 Quiz)
+  assert.deepEqual(filterCatalogExamsForRoom(catalog, 'ม.5/1').map((e) => e.id), ['quiz_m5_only', 'shared_all']);
+
+  // Preserve current exam if still eligible for new room
+  assert.equal(resolveExamSelectionForRoom(catalog, 'ม.5/1', 'shared_all', { autoPickSingle: true }), 'shared_all');
+
+  // When current exam is NOT eligible for new room and multiple exams match -> reset to ''
+  assert.equal(resolveExamSelectionForRoom(catalog, 'ม.5/1', 'quiz_m4_1', { autoPickSingle: true }), '');
+
+  // When only 1 exam matches the newly selected room -> auto-select it
+  const singleRoomCatalog = [
+    { id: 'quiz_m4_1', allowedRooms: ['ม.4/1'] },
+    { id: 'quiz_m5_only', allowedRooms: ['ม.5/1'] }
+  ];
+  assert.equal(resolveExamSelectionForRoom(singleRoomCatalog, 'ม.5/1', 'quiz_m4_1', { autoPickSingle: true }), 'quiz_m5_only');
+  assert.equal(resolveExamSelectionForRoom(singleRoomCatalog, 'ม.5/1', '', { autoPickSingle: true }), 'quiz_m5_only');
+  // Without autoPickSingle, explicit '' stays ''
+  assert.equal(resolveExamSelectionForRoom(singleRoomCatalog, 'ม.5/1', '', { autoPickSingle: false }), '');
 });
