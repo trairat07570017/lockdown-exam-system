@@ -25,6 +25,7 @@
         <div class="w-14 h-14 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl">👩‍🏫</div>
         <h1 class="text-xl font-bold text-slate-800">พอร์ทัลตรวจข้อสอบและคุมสอบสด</h1>
         <p class="text-xs text-slate-500 mt-1">ตรวจวิธีทำด้วยปากกาแดงดิจิทัล • กระดานคุมสอบสด • จัดการคลังข้อสอบ</p>
+        <p id="teacher-workspace-badge" class="text-xs font-semibold text-indigo-700 mt-2"></p>
       </div>
       <form id="teacher-pin-form" class="space-y-4">
         <div>
@@ -551,9 +552,9 @@
   </div>
 
   <script type="module">
-    import { createGasTransport, getSavedGasUrl } from './js/gas_transport.mjs?v=20261203-3';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-3';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261203-3';
+    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref } from './js/gas_transport.mjs?v=20261208-1';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-1';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261208-1';
     import {
       parseClassroomAndNumber,
       extractDistinctRooms,
@@ -561,7 +562,7 @@
       buildScoreCsvContent,
       buildExportFilename,
       buildTextScoreReport
-    } from './js/teacher_export.mjs?v=20261203-3';
+    } from './js/teacher_export.mjs?v=20261208-1';
     import {
       filterSubmissions,
       getSubmissionNavigation,
@@ -575,11 +576,32 @@
       renderRedPenItems,
       filterCatalogExamsForRoom,
       resolveExamSelectionForRoom
-    } from './js/teacher_ux.mjs?v=20261203-3';
-    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261203-3';
+    } from './js/teacher_ux.mjs?v=20261208-1';
+    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261208-1';
 
-    const gasUrl = getSavedGasUrl();
+    const workspace = resolveTeacherWorkspace();
+    const gasUrl = workspace.gasUrl;
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
+
+    document.querySelectorAll('a[href="./index.html"]').forEach((link) => {
+      link.href = buildWorkspaceHref('./index.html', location.search);
+    });
+    const loginWsBadge = document.getElementById('teacher-workspace-badge');
+    if (workspace.unknownAlias) {
+      if (loginWsBadge) {
+        loginWsBadge.className = 'text-xs font-semibold text-rose-600 mt-2';
+        loginWsBadge.innerText = `❌ ไม่พบรหัสระบบครู "?t=${workspace.alias}"`;
+      }
+      const loginErrEl = document.getElementById('teacher-login-err');
+      if (loginErrEl) {
+        loginErrEl.innerText = `❌ ไม่พบรหัสระบบครู "?t=${workspace.alias}" กรุณาตรวจสอบลิงก์พอร์ทัลครูอีกครั้ง`;
+        loginErrEl.classList.remove('hidden');
+      }
+      const submitBtn = document.querySelector('#teacher-pin-form button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+    } else if (loginWsBadge && workspace.label) {
+      loginWsBadge.innerText = `ระบบของ: ${workspace.label}`;
+    }
 
     let currentTeacherPin = '';
     let activeMainTab = 'grading'; // 'grading' | 'proctoring' | 'exambank'
@@ -755,12 +777,13 @@
 
     async function initTeacherApp() {
       const badge = document.getElementById('teacher-conn-badge');
+      const wsSuffix = workspace.label ? ` (${workspace.label})` : '';
       if (gasUrl) {
         badge.className = 'hidden md:inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700';
-        badge.innerText = '● เชื่อมต่อ Google Sheets/Drive';
+        badge.innerText = `● เชื่อมต่อระบบ${wsSuffix}`;
       } else {
         badge.className = 'hidden md:inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-700';
-        badge.innerText = '● โหมดทดสอบ Local';
+        badge.innerText = `● โหมดทดสอบ Local${wsSuffix}`;
       }
 
       // Tabs

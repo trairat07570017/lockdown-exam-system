@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGasTransport } from '../js/gas_transport.mjs';
+import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref, TEACHER_WORKSPACES, DEFAULT_GAS_URL } from '../js/gas_transport.mjs';
 import { EXAM_SETS } from '../js/exam_sets.mjs';
 
 function createFakeStorage() {
@@ -631,4 +631,50 @@ test('urgent lockout checkSession uses keepalive + sendBeacon, and monotonic cli
   const st = roster.students.find((s) => s.studentId === '40125');
   assert.equal(st.live.phase, 'LOCKED');
   assert.equal(st.live.incidentCount, 1);
+});
+
+test('resolveTeacherWorkspace routes ?t=rru, defaults safely, and fails closed on unknown ?t=', () => {
+  const storage = createFakeStorage();
+  storage.setItem('lockdown_exam_gas_url', 'https://script.google.com/macros/s/saved_custom/exec');
+
+  const rru = resolveTeacherWorkspace({ search: '?t=RRU', storage });
+  assert.equal(rru.alias, 'rru');
+  assert.equal(rru.label, 'RRU Student Affairs');
+  assert.equal(rru.gasUrl, TEACHER_WORKSPACES.rru.gasUrl);
+  assert.equal(rru.unknownAlias, false);
+
+  // Unknown ?t= must fail closed and NOT fall back to DEFAULT_GAS_URL or storage
+  const bad = resolveTeacherWorkspace({ search: '?t=typo_teacher', storage });
+  assert.equal(bad.unknownAlias, true);
+  assert.equal(bad.gasUrl, '');
+
+  // Raw ?gas= override still works
+  const custom = resolveTeacherWorkspace({ search: '?gas=https://script.google.com/macros/s/raw123/exec', storage });
+  assert.equal(custom.unknownAlias, false);
+  assert.equal(custom.isCustom, true);
+  assert.equal(custom.gasUrl, 'https://script.google.com/macros/s/raw123/exec');
+
+  // Empty search without storage falls back to default teacher workspace
+  const emptyStorage = createFakeStorage();
+  const def = resolveTeacherWorkspace({ search: '', storage: emptyStorage });
+  assert.equal(def.alias, 'default');
+  assert.equal(def.gasUrl, DEFAULT_GAS_URL);
+  assert.equal(def.unknownAlias, false);
+});
+
+test('buildWorkspaceHref preserves ?t= and ?gas= across redirects and internal links', () => {
+  assert.equal(buildWorkspaceHref('./teacher.html', '?t=rru'), './teacher.html?t=rru');
+  assert.equal(
+    buildWorkspaceHref('/lockdown-exam-system/', '?t=rru&reset=1'),
+    '/lockdown-exam-system/?t=rru'
+  );
+  assert.equal(
+    buildWorkspaceHref('/lockdown-exam-system/', '?t=rru&openExternalBrowser=1', { openExternalBrowser: null }),
+    '/lockdown-exam-system/?t=rru'
+  );
+  assert.equal(
+    buildWorkspaceHref('./index.html', '?t=rru', { kicked: 'forced' }),
+    './index.html?t=rru&kicked=forced'
+  );
+  assert.equal(buildWorkspaceHref('./teacher.html', ''), './teacher.html');
 });

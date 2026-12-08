@@ -33,17 +33,123 @@ export function getOrCreateDeviceId(storage = typeof localStorage !== 'undefined
 // เมื่อ Deploy Google Apps Script แล้ว นำ Web App URL มาวางตรงนี้เพื่อให้นักเรียนทุกคนเชื่อมต่ออัตโนมัติ
 export const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbxQHYfDJKWx7xSohZwchdhOT8nnPVKcalmVDDVE-EhDsbJIjeOzqMJOmYXEXKZAOABB1Q/exec';
 
-export function getSavedGasUrl(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
-  if (typeof window !== 'undefined' && window.location && window.location.search) {
-    const params = new URLSearchParams(window.location.search);
-    const fromQuery = (params.get('gas') || '').trim();
-    if (fromQuery) return fromQuery;
+export const TEACHER_WORKSPACES = Object.freeze({
+  default: Object.freeze({
+    alias: 'default',
+    label: 'ครูไตรรัตน์ จันทร์มาศ',
+    gasUrl: DEFAULT_GAS_URL,
+    projectId: '10d10ykckx6KQFt7cnsfo27vHfBWg2wnFbOAg0hCi4ct1sqVCDhKVr8zW'
+  }),
+  rru: Object.freeze({
+    alias: 'rru',
+    label: 'RRU Student Affairs',
+    gasUrl: 'https://script.google.com/macros/s/AKfycbz1BS7eiRW4EUPdHwNsfnu54EgF3M6K9DBctoZ2a3eo5x4QlR2bEnFcygP3xTsesvfc/exec',
+    projectId: '1GYbIMWv2iKv-12xTfps07r-p5_r-0aOhFZCaeiJSH03fiQ9YxJJidbP4'
+  })
+});
+
+function readSearchString(explicitSearch) {
+  if (typeof explicitSearch === 'string') return explicitSearch;
+  if (typeof window !== 'undefined' && window.location && typeof window.location.search === 'string') {
+    return window.location.search;
   }
+  return '';
+}
+
+/**
+ * Resolve the active teacher workspace from URL query (?t=<alias> or ?gas=<url>),
+ * falling back to saved custom storage URL or the default teacher workspace.
+ * Fail-closed when an unknown ?t=<alias> is supplied so students cannot silently hit another teacher's GAS.
+ */
+export function resolveTeacherWorkspace({
+  search = undefined,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null
+} = {}) {
+  const params = new URLSearchParams(readSearchString(search));
+  const rawAlias = (params.get('t') || '').trim().toLowerCase();
+  const fromGas = (params.get('gas') || '').trim();
+
+  if (fromGas) {
+    const matched = Object.values(TEACHER_WORKSPACES).find((ws) => ws.gasUrl === fromGas);
+    return {
+      alias: rawAlias || (matched ? matched.alias : 'custom'),
+      label: matched ? matched.label : 'ระบบภายนอก (Custom GAS)',
+      gasUrl: fromGas,
+      isCustom: true,
+      unknownAlias: false
+    };
+  }
+
+  if (rawAlias) {
+    const ws = Object.prototype.hasOwnProperty.call(TEACHER_WORKSPACES, rawAlias)
+      ? TEACHER_WORKSPACES[rawAlias]
+      : null;
+    if (!ws) {
+      return {
+        alias: rawAlias,
+        label: '',
+        gasUrl: '',
+        isCustom: false,
+        unknownAlias: true
+      };
+    }
+    return {
+      alias: ws.alias,
+      label: ws.label,
+      gasUrl: ws.gasUrl,
+      isCustom: false,
+      unknownAlias: false
+    };
+  }
+
   if (storage) {
     const fromStorage = (storage.getItem(GAS_URL_CONFIG_KEY) || '').trim();
-    if (fromStorage) return fromStorage;
+    if (fromStorage) {
+      const matched = Object.values(TEACHER_WORKSPACES).find((ws) => ws.gasUrl === fromStorage);
+      return {
+        alias: matched ? matched.alias : 'default',
+        label: matched ? matched.label : 'ระบบภายนอก (Custom GAS)',
+        gasUrl: fromStorage,
+        isCustom: !matched,
+        unknownAlias: false
+      };
+    }
   }
-  return DEFAULT_GAS_URL;
+
+  const def = TEACHER_WORKSPACES.default;
+  return {
+    alias: def.alias,
+    label: def.label,
+    gasUrl: def.gasUrl,
+    isCustom: false,
+    unknownAlias: false
+  };
+}
+
+/**
+ * Build an internal navigation or redirect URL while preserving active workspace query params (?t= or ?gas=).
+ */
+export function buildWorkspaceHref(basePath, currentSearch = undefined, extraParams = {}) {
+  const srcParams = new URLSearchParams(readSearchString(currentSearch));
+  const outParams = new URLSearchParams();
+  const tVal = (srcParams.get('t') || '').trim();
+  const gasVal = (srcParams.get('gas') || '').trim();
+  if (tVal) outParams.set('t', tVal);
+  if (gasVal) outParams.set('gas', gasVal);
+
+  for (const [k, v] of Object.entries(extraParams || {})) {
+    if (v === null || v === undefined || v === '') {
+      outParams.delete(k);
+    } else {
+      outParams.set(k, String(v));
+    }
+  }
+  const qs = outParams.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+export function getSavedGasUrl(storage = typeof localStorage !== 'undefined' ? localStorage : null, search = undefined) {
+  return resolveTeacherWorkspace({ search, storage }).gasUrl;
 }
 
 export function saveGasUrl(url, storage = typeof localStorage !== 'undefined' ? localStorage : null) {

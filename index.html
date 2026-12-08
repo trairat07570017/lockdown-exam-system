@@ -195,10 +195,10 @@
 
       <!-- Teacher Portal Link & Reset Session -->
       <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-        <button type="button" onclick="if(confirm('ต้องการล้างข้อมูลการสอบที่จำไว้ในเครื่องนี้หรือไม่?')){localStorage.clear();sessionStorage.clear();location.href=location.pathname;}" class="text-slate-400 hover:text-rose-600 text-[11px] underline">
+        <button type="button" id="btn-clear-local-storage" class="text-slate-400 hover:text-rose-600 text-[11px] underline">
           🗑 ล้างข้อมูลที่จำไว้ในเครื่องนี้
         </button>
-        <a href="./teacher.html" class="text-indigo-600 hover:text-indigo-800 font-semibold">
+        <a id="link-teacher-portal" href="./teacher.html" class="text-indigo-600 hover:text-indigo-800 font-semibold">
           👩‍🏫 หน้าตรวจข้อสอบสำหรับครู →
         </a>
       </div>
@@ -490,10 +490,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, sha256Hex } from './js/exam_engine.mjs?v=20261203-2';
-    import { createGasTransport, getSavedGasUrl, saveGasUrl } from './js/gas_transport.mjs?v=20261203-2';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261203-2';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261203-2';
+    import { createExamEngine, getActiveStudentKeyPrefix, clearWorkspaceStorage, sha256Hex } from './js/exam_engine.mjs?v=20261208-1';
+    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref, saveGasUrl } from './js/gas_transport.mjs?v=20261208-1';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-1';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261208-1';
     import {
       MIN_PAPER_SECTIONS,
       MAX_PAPER_SECTIONS,
@@ -502,10 +502,11 @@
       canShrinkPaperSection,
       shouldPreventTouchStartForCanvas,
       computeStrokeExportBounds
-    } from './js/work_sheet.mjs?v=20261203-2';
+    } from './js/work_sheet.mjs?v=20261208-1';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
+    const workspace = resolveTeacherWorkspace();
 
     function activateInAppBlocker() {
       ['login-screen', 'agreement-screen', 'exam-screen', 'result-screen', 'lockout-modal', 'watermark-layer'].forEach((id) => {
@@ -514,8 +515,8 @@
       });
       document.getElementById('inapp-name').innerText = inAppInfo.appName;
       document.getElementById('inapp-name-inline').innerText = inAppInfo.appName;
-      const cleanUrl = `${location.origin}${location.pathname}`;
-      const handoffUrl = `${cleanUrl}?openExternalBrowser=1`;
+      const cleanUrl = `${location.origin}${buildWorkspaceHref(location.pathname, location.search)}`;
+      const handoffUrl = `${location.origin}${buildWorkspaceHref(location.pathname, location.search, { openExternalBrowser: 1 })}`;
       document.getElementById('btn-open-external-browser').href = handoffUrl;
       document.getElementById('btn-copy-exam-link').onclick = async () => {
         try {
@@ -535,23 +536,48 @@
         window.location.replace(window.location.href + sep + 'openExternalBrowser=1');
       }
     } else if (urlParams.has('openExternalBrowser') && window.history && window.history.replaceState) {
-      urlParams.delete('openExternalBrowser');
-      const qs = urlParams.toString();
-      window.history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : ''));
+      window.history.replaceState(null, '', buildWorkspaceHref(location.pathname, location.search));
     }
 
-    const gasUrl = getSavedGasUrl();
+    const gasUrl = workspace.gasUrl;
     const transport = createGasTransport({ gasUrl, examSets: EXAM_SETS });
+
+    const teacherLinkEl = document.getElementById('link-teacher-portal');
+    if (teacherLinkEl) {
+      teacherLinkEl.href = buildWorkspaceHref('./teacher.html', location.search);
+    }
+    const clearStorageBtn = document.getElementById('btn-clear-local-storage');
+    if (clearStorageBtn) {
+      clearStorageBtn.onclick = () => {
+        if (confirm('ต้องการล้างข้อมูลการสอบที่จำไว้ในเครื่องนี้หรือไม่?')) {
+          clearWorkspaceStorage(localStorage, workspace.alias);
+          sessionStorage.clear();
+          location.href = buildWorkspaceHref(location.pathname, location.search);
+        }
+      };
+    }
 
     // Badge UI
     const modeBadge = document.getElementById('mode-badge');
-    modeBadge.innerHTML = '<span class="text-emerald-600 font-semibold">● เชื่อมต่อระบบสอบ Google Apps Script เรียบร้อย</span>';
+    if (workspace.unknownAlias) {
+      modeBadge.innerHTML = `<span class="text-rose-600 font-semibold">❌ ไม่พบรหัสระบบครู "?t=${workspace.alias}"</span>`;
+      const lookupBtn = document.getElementById('btn-lookup-student');
+      if (lookupBtn) lookupBtn.disabled = true;
+      const errBox = document.getElementById('login-error');
+      if (errBox) {
+        errBox.innerText = `❌ ไม่พบรหัสระบบครู "?t=${workspace.alias}" กรุณาตรวจสอบลิงก์เข้าสอบจากครูผู้สอนอีกครั้ง`;
+        errBox.classList.remove('hidden');
+      }
+    } else {
+      const wsLabel = workspace.label ? ` (${workspace.label})` : '';
+      modeBadge.innerHTML = `<span class="text-emerald-600 font-semibold">● เชื่อมต่อระบบสอบ${wsLabel} เรียบร้อย</span>`;
+    }
 
     // Reset / Clear cache trigger via URL (e.g. ?reset=1 or ?clear=1)
     if (!inAppInfo.blocked && (urlParams.has('reset') || urlParams.has('clear'))) {
-      localStorage.clear();
+      clearWorkspaceStorage(localStorage, workspace.alias);
       sessionStorage.clear();
-      window.location.replace(window.location.pathname);
+      window.location.replace(buildWorkspaceHref(window.location.pathname, window.location.search));
     }
     const kickedMsg = urlParams.get('kicked');
     const selectEl = document.getElementById('select-exam-set');
@@ -586,7 +612,7 @@
     };
 
     function findSavedActiveExamId() {
-      const prefix = 'lockdown_exam_state_active_student_';
+      const prefix = getActiveStudentKeyPrefix(workspace.alias);
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (k && k.startsWith(prefix)) {
@@ -607,6 +633,7 @@
       };
       engine = createExamEngine({
         examId: currentExamSet.id,
+        tenantKey: workspace.alias,
         durationSeconds: currentExamSet.durationSeconds,
         storage: localStorage,
         transport
@@ -861,10 +888,11 @@
       viewportGuard.reset();
       applyPrivacyBlur(false);
       if (engine) engine.clearSavedSession();
-      localStorage.clear();
+      clearWorkspaceStorage(localStorage, workspace.alias);
       sessionStorage.clear();
-      const msg = encodeURIComponent(reasonMsg || 'ครูผู้คุมสอบได้สั่งให้ออกจากระบบ / ล้างเซสชันแล้ว');
-      location.replace(`${location.pathname}?kicked=${msg}`);
+      location.replace(buildWorkspaceHref(location.pathname, location.search, {
+        kicked: reasonMsg || 'ครูผู้คุมสอบได้สั่งให้ออกจากระบบ / ล้างเซสชันแล้ว'
+      }));
     }
 
     function computeLiveProgressCounts(st) {
@@ -2389,7 +2417,7 @@
             errBoxBoot.classList.remove('hidden');
           }
           if (window.history && window.history.replaceState) {
-            window.history.replaceState(null, '', window.location.pathname);
+            window.history.replaceState(null, '', buildWorkspaceHref(window.location.pathname, window.location.search));
           }
         }
       }

@@ -1,10 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createExamEngine, sha256Hex } from '../js/exam_engine.mjs';
+import {
+  createExamEngine,
+  getActiveStudentKeyPrefix,
+  clearWorkspaceStorage,
+  sha256Hex
+} from '../js/exam_engine.mjs';
 
 function createFakeStorage() {
   const store = new Map();
   return {
+    get length() {
+      return store.size;
+    },
+    key(idx) {
+      return Array.from(store.keys())[idx] ?? null;
+    },
     getItem(key) {
       return store.has(key) ? store.get(key) : null;
     },
@@ -331,4 +342,49 @@ test('remoteUnlock transitions LOCKED back to ACTIVE while preserving incidentLo
   const reloaded = createExamEngine({ examId: 'quiz_m4_1', durationSeconds: 3000, storage, transport });
   assert.equal(reloaded.restoreSession('40130'), true);
   assert.equal(reloaded.getState().paperSections[2], 3);
+});
+
+test('tenantKey isolates localStorage sessions across teachers even when examId and studentId match', async () => {
+  const storage = createFakeStorage();
+  const transport = createFakeTransport();
+
+  const defaultEngine = createExamEngine({
+    examId: 'midterm_2569',
+    tenantKey: 'default',
+    durationSeconds: 3000,
+    storage,
+    transport
+  });
+  await defaultEngine.login({ studentId: '40131', examPin: '1234', studentName: 'กิตติ', classroom: 'ม.5/1' });
+  defaultEngine.startExam();
+  defaultEngine.recordAnswer(0, { choiceId: 'ก' });
+
+  const rruEngine = createExamEngine({
+    examId: 'midterm_2569',
+    tenantKey: 'rru',
+    durationSeconds: 3000,
+    storage,
+    transport
+  });
+  // Must NOT restore default teacher's session into rru workspace
+  assert.equal(rruEngine.restoreSession(), false);
+
+  await rruEngine.login({ studentId: '40131', examPin: '1234', studentName: 'กิตติ', classroom: 'ม.5/1' });
+  rruEngine.startExam();
+  rruEngine.recordAnswer(0, { choiceId: 'ง' });
+
+  // Active student prefixes must remain distinct
+  const defKeys = Array.from(storage._dump().keys()).filter((k) => k.startsWith(getActiveStudentKeyPrefix('default')));
+  const rruKeys = Array.from(storage._dump().keys()).filter((k) => k.startsWith(getActiveStudentKeyPrefix('rru')));
+  assert.deepEqual(defKeys, ['lockdown_exam_state_active_student_midterm_2569']);
+  assert.deepEqual(rruKeys, ['lockdown_exam_tenant_rru_state_active_student_midterm_2569']);
+
+  // Clearing rru workspace storage preserves default teacher's saved answers
+  clearWorkspaceStorage(storage, 'rru');
+  const rruAfterClear = createExamEngine({ examId: 'midterm_2569', tenantKey: 'rru', storage, transport });
+  assert.equal(rruAfterClear.restoreSession(), false);
+
+  const defAfterClear = createExamEngine({ examId: 'midterm_2569', tenantKey: 'default', storage, transport });
+  assert.equal(defAfterClear.restoreSession(), true);
+  assert.equal(defAfterClear.getState().answers[0].choiceId, 'ก');
 });

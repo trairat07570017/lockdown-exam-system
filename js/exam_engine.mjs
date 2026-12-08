@@ -6,8 +6,44 @@
 
 const STORAGE_PREFIX = 'lockdown_exam_state_';
 
+/**
+ * Return the localStorage key prefix scoped to a teacher workspace alias.
+ * Preserves the legacy prefix for 'default' to remain backward compatible.
+ */
+export function getExamStoragePrefix(tenantKey = 'default') {
+  const clean = String(tenantKey || '').trim().toLowerCase();
+  if (!clean || clean === 'default') {
+    return STORAGE_PREFIX;
+  }
+  return `lockdown_exam_tenant_${clean}_state_`;
+}
+
+/**
+ * Return the prefix for active-student pointer keys within the given teacher workspace.
+ */
+export function getActiveStudentKeyPrefix(tenantKey = 'default') {
+  return `${getExamStoragePrefix(tenantKey)}active_student_`;
+}
+
+/**
+ * Remove all saved exam session entries belonging only to the given teacher workspace.
+ */
+export function clearWorkspaceStorage(storage, tenantKey = 'default') {
+  if (!storage || typeof storage.length !== 'number' || typeof storage.key !== 'function') return;
+  const prefix = getExamStoragePrefix(tenantKey);
+  const toDelete = [];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k && k.startsWith(prefix)) {
+      toDelete.push(k);
+    }
+  }
+  toDelete.forEach((k) => storage.removeItem(k));
+}
+
 export function createExamEngine({
   examId = 'default_exam',
+  tenantKey = 'default',
   durationSeconds = 3000,
   masterPin = null,
   masterPinHash = null,
@@ -19,6 +55,7 @@ export function createExamEngine({
     throw new Error('ExamEngine requires storage and transport adapters');
   }
 
+  const scopedPrefix = getExamStoragePrefix(tenantKey);
   let state = createInitialState(examId, durationSeconds);
 
   function createInitialState(id, duration) {
@@ -43,11 +80,11 @@ export function createExamEngine({
   }
 
   function storageKey(studentId) {
-    return `${STORAGE_PREFIX}${examId}_${studentId}`;
+    return `${scopedPrefix}${examId}_${studentId}`;
   }
 
   function activeStudentKey() {
-    return `${STORAGE_PREFIX}active_student_${examId}`;
+    return `${scopedPrefix}active_student_${examId}`;
   }
 
   function persist() {
