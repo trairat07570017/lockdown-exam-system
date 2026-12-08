@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gradeExamSubmission } from '../js/exam_scoring.mjs';
+import { gradeExamSubmission, roundScore2 } from '../js/exam_scoring.mjs';
 import { EXAM_SETS } from '../js/exam_sets.mjs';
 
 test('auto-grades MCQ questions accurately and sums teacher rubric scores for constructed items', () => {
@@ -51,4 +51,48 @@ test('EXAM_SETS placeholder contains no real school exam questions/keys and pass
   const mcq = demo.questions.find((q) => q.type === 'mcq');
   assert.equal(mcq.choices.length, 4);
   assert.ok(mcq.choices.some((c) => c.id === mcq.correctChoice));
+});
+
+test('supports arbitrary 2-decimal fractional points (0.75, 0.25, 0.6, 1.25) without floating-point artifacts', () => {
+  const exam = {
+    id: 'fractional_pts_exam',
+    questions: [
+      { id: 1, type: 'mcq', points: 0.75, correctChoice: 'ก' },
+      { id: 2, type: 'mcq', points: 0.75, correctChoice: 'ข' },
+      { id: 3, type: 'mcq', points: 0.6, correctChoice: 'ค' },
+      { id: 4, type: 'mcq', points: 0.6, correctChoice: 'ง' },
+      { id: 5, type: 'mcq', points: 0.6, correctChoice: 'ก' },
+      { id: 6, type: 'constructed', points: 0.75 },
+      { id: 7, type: 'constructed', points: 1.25 }
+    ]
+  };
+
+  const answers = {
+    0: { choiceId: 'ก' },
+    1: { choiceId: 'ข' },
+    2: { choiceId: 'ค' },
+    3: { choiceId: 'ง' },
+    4: { choiceId: 'ก' }
+  };
+
+  // 0.75 + 0.75 + 0.6 + 0.6 + 0.6 = 3.3 (avoids 3.3000000000000003)
+  const graded = gradeExamSubmission(exam, answers, {
+    5: 0.75,
+    6: 0.85
+  });
+  assert.equal(graded.mcqScore, 3.3);
+  assert.equal(graded.mcqMax, 3.3);
+  assert.equal(graded.constructedScore, 1.6);
+  assert.equal(graded.constructedMax, 2);
+  assert.equal(graded.totalScore, 4.9);
+  assert.equal(graded.totalMax, 5.3);
+  assert.equal(graded.gradingStatus, 'GRADED');
+
+  // Clamping above max points & 2-decimal rounding
+  const clamped = gradeExamSubmission(exam, answers, {
+    5: 1.5, // clamped to 0.75
+    6: 1.234 // rounded to 1.23
+  });
+  assert.equal(clamped.constructedScore, 1.98);
+  assert.equal(roundScore2(0.1 + 0.2), 0.3);
 });

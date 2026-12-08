@@ -442,3 +442,39 @@ export function resolveExamSelectionForRoom(
   }
   return '';
 }
+
+/**
+ * Build quick-pick rubric score buttons for a constructed question.
+ * Uses `step` increments (default 0.5) and ALWAYS includes the exact `maxPoints`
+ * as the final button when `maxPoints` is not a multiple of `step` (e.g. 0.75 -> [0, 0.5, 0.75]).
+ */
+export function buildRubricQuickValues(maxPoints, step = 0.5) {
+  const safeMax = Math.max(0, Math.round((Number(maxPoints || 0) + 1e-9) * 100) / 100);
+  const safeStep = Number(step) > 0 ? Number(step) : 0.5;
+  const values = [];
+  for (let k = 0; ; k++) {
+    const val = Math.round((k * safeStep + 1e-9) * 100) / 100;
+    if (val > safeMax + 1e-9) break;
+    values.push(val);
+    if (k > 200) break;
+  }
+  if (values.length === 0 || Math.abs(values[values.length - 1] - safeMax) > 1e-9) {
+    values.push(safeMax);
+  }
+  return values;
+}
+
+/**
+ * Parse, clamp to [0, maxPoints], and round a free-typed rubric score to at most 2 decimals.
+ * Returns null if blank or not a finite number.
+ */
+export function normalizeRubricInputScore(rawValue, maxPoints) {
+  if (rawValue === null || rawValue === undefined) return null;
+  const str = String(rawValue).trim();
+  if (str === '') return null;
+  const parsed = Number(str);
+  if (!Number.isFinite(parsed)) return null;
+  const safeMax = Math.max(0, Math.round((Number(maxPoints || 0) + 1e-9) * 100) / 100);
+  const clamped = Math.max(0, Math.min(safeMax, parsed));
+  return Math.round((clamped + 1e-9) * 100) / 100;
+}

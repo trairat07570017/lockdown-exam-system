@@ -1252,7 +1252,13 @@ function sanitizeExamForStudent(examObj, studentId) {
     title: String(examObj.title || examObj.id || ""),
     subject: String(examObj.subject || ""),
     durationSeconds: Number(examObj.durationSeconds || 3000),
-    totalPoints: Number(examObj.totalPoints || questions.reduce((s, q) => s + Number(q.points || 0), 0)),
+    totalPoints: Math.round(
+      Number(
+        examObj.totalPoints !== undefined && examObj.totalPoints !== null && examObj.totalPoints !== ""
+          ? examObj.totalPoints
+          : questions.reduce((s, q) => s + Number(q.points || 0), 0)
+      ) * 100
+    ) / 100,
     shuffleQuestions: plan.shuffleQuestions,
     shuffleChoices: plan.shuffleChoices,
     questions: questions
@@ -1518,7 +1524,7 @@ function handleSaveExamSet(data) {
 
     parsed.shuffleQuestions = Boolean(parsed.shuffleQuestions);
     parsed.shuffleChoices = Boolean(parsed.shuffleChoices);
-    parsed.totalPoints = parsed.questions.reduce((s, q) => s + Number(q.points || 0), 0);
+    parsed.totalPoints = Math.round(parsed.questions.reduce((s, q) => s + Number(q.points || 0), 0) * 100) / 100;
     const jsonContent = JSON.stringify(parsed, null, 2);
 
     let file = null;
@@ -2072,8 +2078,9 @@ function handleSaveGrade(data) {
   for (let k in rubricScores) {
     constructedSum += Number(rubricScores[k] || 0);
   }
-  const mcqScore = Number(rows[targetRow - 1][6] || 0);
-  const totalScore = mcqScore + constructedSum;
+  constructedSum = Math.round(constructedSum * 100) / 100;
+  const mcqScore = Math.round(Number(rows[targetRow - 1][6] || 0) * 100) / 100;
+  const totalScore = Math.round((mcqScore + constructedSum) * 100) / 100;
 
   // อัปเดตคะแนนและเส้นปากกาแดงเวกเตอร์ในชีต
   ensureResultsRedPenColumn(resSheet);

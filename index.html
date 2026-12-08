@@ -490,10 +490,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, getActiveStudentKeyPrefix, clearWorkspaceStorage, sha256Hex } from './js/exam_engine.mjs?v=20261208-2';
-    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref, saveGasUrl } from './js/gas_transport.mjs?v=20261208-2';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-2';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261208-2';
+    import { createExamEngine, getActiveStudentKeyPrefix, clearWorkspaceStorage, sha256Hex } from './js/exam_engine.mjs?v=20261208-3';
+    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref, saveGasUrl } from './js/gas_transport.mjs?v=20261208-3';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-3';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261208-3';
     import {
       MIN_PAPER_SECTIONS,
       MAX_PAPER_SECTIONS,
@@ -502,7 +502,7 @@
       canShrinkPaperSection,
       shouldPreventTouchStartForCanvas,
       computeStrokeExportBounds
-    } from './js/work_sheet.mjs?v=20261208-2';
+    } from './js/work_sheet.mjs?v=20261208-3';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);

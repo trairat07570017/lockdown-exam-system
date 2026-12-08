@@ -164,9 +164,13 @@ export function sanitizeAndShuffleExamForStudent(examObj, studentId) {
     title: String(examObj.title || examObj.id || ''),
     subject: String(examObj.subject || ''),
     durationSeconds: Number(examObj.durationSeconds || 3000),
-    totalPoints: Number(
-      examObj.totalPoints || studentQuestions.reduce((s, q) => s + Number(q.points || 0), 0)
-    ),
+    totalPoints: Math.round(
+      Number(
+        examObj.totalPoints !== undefined && examObj.totalPoints !== null && examObj.totalPoints !== ''
+          ? examObj.totalPoints
+          : studentQuestions.reduce((s, q) => s + Number(q.points || 0), 0)
+      ) * 100
+    ) / 100,
     shuffleQuestions: plan.shuffleQuestions,
     shuffleChoices: plan.shuffleChoices,
     questions: studentQuestions

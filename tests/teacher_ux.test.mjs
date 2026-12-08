@@ -11,7 +11,9 @@ import {
   isPointerAllowedForRedPen,
   createRedPenStrokeModel,
   filterCatalogExamsForRoom,
-  resolveExamSelectionForRoom
+  resolveExamSelectionForRoom,
+  buildRubricQuickValues,
+  normalizeRubricInputScore
 } from '../js/teacher_ux.mjs';
 
 test('filterSubmissions filters by classroom, search query (name/id/number), and status chips while sorting by room+number', () => {
@@ -282,4 +284,19 @@ test('filterCatalogExamsForRoom and resolveExamSelectionForRoom filter exams for
   assert.equal(resolveExamSelectionForRoom(singleRoomCatalog, 'ม.5/1', '', { autoPickSingle: true }), 'quiz_m5_only');
   // Without autoPickSingle, explicit '' stays ''
   assert.equal(resolveExamSelectionForRoom(singleRoomCatalog, 'ม.5/1', '', { autoPickSingle: false }), '');
+});
+
+test('buildRubricQuickValues and normalizeRubricInputScore support 0.75, 0.25, 1.25 and arbitrary decimals', () => {
+  assert.deepEqual(buildRubricQuickValues(0.75), [0, 0.5, 0.75]);
+  assert.deepEqual(buildRubricQuickValues(0.25), [0, 0.25]);
+  assert.deepEqual(buildRubricQuickValues(1.25), [0, 0.5, 1, 1.25]);
+  assert.deepEqual(buildRubricQuickValues(2), [0, 0.5, 1, 1.5, 2]);
+  assert.deepEqual(buildRubricQuickValues(0), [0]);
+
+  assert.equal(normalizeRubricInputScore('0.75', 0.75), 0.75);
+  assert.equal(normalizeRubricInputScore('0.375', 0.75), 0.38);
+  assert.equal(normalizeRubricInputScore('2.5', 0.75), 0.75);
+  assert.equal(normalizeRubricInputScore('-0.5', 0.75), 0);
+  assert.equal(normalizeRubricInputScore('', 0.75), null);
+  assert.equal(normalizeRubricInputScore('abc', 0.75), null);
 });

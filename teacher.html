@@ -451,13 +451,20 @@
 
             <div id="em-visual-panel" class="space-y-3">
               <div id="em-questions-editor" class="space-y-3 max-h-[380px] overflow-y-auto pr-1"></div>
-              <div class="flex items-center gap-2 pt-1">
-                <button type="button" id="btn-em-add-mcq" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-semibold text-xs">
-                  + เพิ่มข้อปรนัย (ตัวเลือก ก–ง)
-                </button>
-                <button type="button" id="btn-em-add-con" class="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg font-semibold text-xs">
-                  + เพิ่มข้ออัตนัย (เขียนวิธีทำ)
-                </button>
+              <div class="flex items-center justify-between flex-wrap gap-2 pt-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <button type="button" id="btn-em-add-mcq" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-semibold text-xs">
+                    + เพิ่มข้อปรนัย (ตัวเลือก ก–ง)
+                  </button>
+                  <button type="button" id="btn-em-add-con" class="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg font-semibold text-xs">
+                    + เพิ่มข้ออัตนัย (เขียนวิธีทำ)
+                  </button>
+                </div>
+                <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs">
+                  <span class="text-slate-600 font-semibold">ตั้งคะแนนปรนัยทุกข้อเป็น:</span>
+                  <input type="number" id="em-bulk-mcq-pts" step="any" min="0" value="0.75" class="w-16 px-1.5 py-0.5 rounded border border-slate-300 bg-white font-mono text-xs">
+                  <button type="button" id="btn-em-apply-bulk-mcq-pts" class="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded font-semibold text-[11px]">นำไปใช้</button>
+                </div>
               </div>
             </div>
 
@@ -568,10 +575,10 @@
   </div>
 
   <script type="module">
-    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref } from './js/gas_transport.mjs?v=20261208-2';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-2';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261208-2';
-    import { buildStudentExamPlan } from './js/exam_shuffle.mjs?v=20261208-2';
+    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref } from './js/gas_transport.mjs?v=20261208-3';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-3';
+    import { gradeExamSubmission, roundScore2 } from './js/exam_scoring.mjs?v=20261208-3';
+    import { buildStudentExamPlan } from './js/exam_shuffle.mjs?v=20261208-3';
     import {
       parseClassroomAndNumber,
       extractDistinctRooms,
@@ -579,7 +586,7 @@
       buildScoreCsvContent,
       buildExportFilename,
       buildTextScoreReport
-    } from './js/teacher_export.mjs?v=20261208-2';
+    } from './js/teacher_export.mjs?v=20261208-3';
     import {
       filterSubmissions,
       getSubmissionNavigation,
@@ -592,9 +599,11 @@
       createRedPenStrokeModel,
       renderRedPenItems,
       filterCatalogExamsForRoom,
-      resolveExamSelectionForRoom
-    } from './js/teacher_ux.mjs?v=20261208-2';
-    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261208-2';
+      resolveExamSelectionForRoom,
+      buildRubricQuickValues,
+      normalizeRubricInputScore
+    } from './js/teacher_ux.mjs?v=20261208-3';
+    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261208-3';
 
     const workspace = resolveTeacherWorkspace();
     const gasUrl = workspace.gasUrl;
@@ -970,6 +979,27 @@
       document.getElementById('btn-tab-json').onclick = () => switchEditorTab('json');
       document.getElementById('btn-em-add-mcq').onclick = () => addEditorQuestion('mcq');
       document.getElementById('btn-em-add-con').onclick = () => addEditorQuestion('constructed');
+      document.getElementById('btn-em-apply-bulk-mcq-pts').onclick = () => {
+        const rawVal = document.getElementById('em-bulk-mcq-pts')?.value;
+        const pts = Math.max(0, roundScore2(rawVal));
+        if (!Number.isFinite(Number(rawVal)) || String(rawVal || '').trim() === '') {
+          alert('กรุณากรอกตัวเลขคะแนนที่ต้องการ เช่น 0.75 หรือ 1');
+          return;
+        }
+        let updated = 0;
+        editingQuestions.forEach((q) => {
+          if (q.type === 'mcq') {
+            q.points = pts;
+            updated++;
+          }
+        });
+        if (updated === 0) {
+          alert('ยังไม่มีข้อปรนัยในชุดข้อสอบนี้');
+          return;
+        }
+        renderVisualQuestionsEditor();
+        syncEditorSummaryAndRawJson();
+      };
       document.getElementById('btn-em-apply-raw').onclick = applyRawJsonToEditor;
       document.getElementById('em-rooms-all').onchange = (e) => {
         if (e.target.checked) {
@@ -1267,7 +1297,7 @@
         const base = {
           id: idx + 1,
           type: q.type === 'mcq' ? 'mcq' : 'constructed',
-          points: Number(q.points || 0),
+          points: Math.max(0, roundScore2(q.points || 0)),
           isPisa: Boolean(q.isPisa),
           promptHtml: String(q.promptHtml || '')
         };
@@ -1292,7 +1322,7 @@
         durationSeconds: durationMin * 60,
         shuffleQuestions,
         shuffleChoices,
-        totalPoints: normalizedQs.reduce((s, q) => s + Number(q.points || 0), 0),
+        totalPoints: roundScore2(normalizedQs.reduce((s, q) => s + Number(q.points || 0), 0)),
         questions: normalizedQs
       };
     }
@@ -1300,7 +1330,7 @@
     function syncEditorSummaryAndRawJson() {
       const mcqCount = editingQuestions.filter((q) => q.type === 'mcq').length;
       const conCount = editingQuestions.length - mcqCount;
-      const totalPts = editingQuestions.reduce((s, q) => s + Number(q.points || 0), 0);
+      const totalPts = roundScore2(editingQuestions.reduce((s, q) => s + Math.max(0, roundScore2(q.points || 0)), 0));
       const preview = document.getElementById('em-json-preview');
       if (preview) {
         if (editingQuestions.length === 0) {
@@ -1388,7 +1418,7 @@
             </select>
             <label class="inline-flex items-center gap-1 text-xs">
               <span>คะแนน:</span>
-              <input type="number" step="0.5" min="0" value="${Number(q.points || 0)}" class="q-pts w-14 px-1.5 py-0.5 rounded border border-slate-300 bg-white font-mono text-xs">
+              <input type="number" step="any" min="0" value="${roundScore2(q.points || 0)}" class="q-pts w-16 px-1.5 py-0.5 rounded border border-slate-300 bg-white font-mono text-xs">
             </label>
             <label class="inline-flex items-center gap-1 text-xs cursor-pointer">
               <input type="checkbox" class="q-pisa rounded border-slate-300" ${q.isPisa ? 'checked' : ''}>
@@ -2725,26 +2755,117 @@
     function renderRubricButtonsForQuestion(rubricBar, idx, q, examSet, sub) {
       if (!rubricBar) return;
       rubricBar.innerHTML = '';
-      for (let s = 0; s <= q.points; s += 0.5) {
-        const val = Math.round(s * 100) / 100;
+      const maxPts = Math.max(0, roundScore2(q.points || 0));
+      const quickValues = buildRubricQuickValues(maxPts, 0.5);
+
+      const syncBarsHighlight = (sourceInput = null) => {
+        const curRaw = currentRubricScores[idx];
+        const hasVal = curRaw !== undefined && curRaw !== null && curRaw !== '';
+        const curNum = hasVal ? roundScore2(curRaw) : null;
+        const bars = [document.getElementById(`rubric-bar-${idx}`)];
+        if (expandedQIdx === idx) bars.push(document.getElementById('expand-rubric-bar'));
+
+        bars.forEach((bar) => {
+          if (!bar) return;
+          bar.querySelectorAll('button[data-rubric-val]').forEach((btn) => {
+            const btnVal = Number(btn.dataset.rubricVal);
+            const isCur = curNum !== null && Math.abs(curNum - btnVal) < 1e-9;
+            btn.className = `px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
+              isCur
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+            }`;
+          });
+          const inp = bar.querySelector('input[data-rubric-custom]');
+          if (inp && inp !== sourceInput) {
+            inp.value = hasVal ? String(curNum) : '';
+          }
+        });
+      };
+
+      const curInitial = currentRubricScores[idx];
+      const hasInitial = curInitial !== undefined && curInitial !== null && curInitial !== '';
+      const initialNum = hasInitial ? roundScore2(curInitial) : null;
+
+      quickValues.forEach((val) => {
         const b = document.createElement('button');
         b.type = 'button';
-        const isCur = Number(currentRubricScores[idx]) === val;
-        b.className = `px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${isCur ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`;
+        b.dataset.rubricVal = String(val);
+        const isCur = initialNum !== null && Math.abs(initialNum - val) < 1e-9;
+        b.className = `px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
+          isCur
+            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+        }`;
         b.innerText = val;
         b.onclick = () => {
           currentRubricScores[idx] = val;
-          // Sync both inline card rubric bar and expand modal rubric bar if open
-          const inlineBar = document.getElementById(`rubric-bar-${idx}`);
-          if (inlineBar) renderRubricButtonsForQuestion(inlineBar, idx, q, examSet, sub);
-          if (expandedQIdx === idx) {
-            renderRubricButtonsForQuestion(document.getElementById('expand-rubric-bar'), idx, q, examSet, sub);
-          }
+          syncBarsHighlight();
           updateScoreSummary(examSet, sub);
           refreshDirtyIndicator();
         };
         rubricBar.appendChild(b);
-      }
+      });
+
+      const customWrap = document.createElement('label');
+      customWrap.className = 'inline-flex items-center gap-1 pl-1 text-[11px] text-slate-500';
+      customWrap.title = `กรอกคะแนนทศนิยมอิสระ (0 ถึง ${maxPts})`;
+      const customInp = document.createElement('input');
+      customInp.type = 'number';
+      customInp.step = 'any';
+      customInp.min = '0';
+      customInp.max = String(maxPts);
+      customInp.dataset.rubricCustom = '1';
+      customInp.placeholder = 'กำหนดเอง';
+      customInp.value = hasInitial ? String(initialNum) : '';
+      customInp.className = 'w-16 px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none';
+
+      customInp.oninput = () => {
+        const raw = customInp.value.trim();
+        if (raw === '') {
+          delete currentRubricScores[idx];
+          syncBarsHighlight(customInp);
+          updateScoreSummary(examSet, sub);
+          refreshDirtyIndicator();
+          return;
+        }
+        const normalized = normalizeRubricInputScore(raw, maxPts);
+        if (normalized === null) return;
+        currentRubricScores[idx] = normalized;
+        syncBarsHighlight(customInp);
+        updateScoreSummary(examSet, sub);
+        refreshDirtyIndicator();
+      };
+
+      customInp.onblur = () => {
+        const raw = customInp.value.trim();
+        if (raw === '') {
+          delete currentRubricScores[idx];
+          syncBarsHighlight();
+          updateScoreSummary(examSet, sub);
+          refreshDirtyIndicator();
+          return;
+        }
+        const normalized = normalizeRubricInputScore(raw, maxPts);
+        if (normalized !== null) {
+          currentRubricScores[idx] = normalized;
+          customInp.value = String(normalized);
+        } else {
+          delete currentRubricScores[idx];
+          customInp.value = '';
+        }
+        syncBarsHighlight();
+        updateScoreSummary(examSet, sub);
+        refreshDirtyIndicator();
+      };
+
+      const maxLabel = document.createElement('span');
+      maxLabel.className = 'font-mono text-[11px] text-slate-500';
+      maxLabel.innerText = `/ ${maxPts}`;
+
+      customWrap.appendChild(customInp);
+      customWrap.appendChild(maxLabel);
+      rubricBar.appendChild(customWrap);
     }
 
     function setupRedPenEditor(idx, sub, toolbarEl) {

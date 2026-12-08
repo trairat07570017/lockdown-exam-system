@@ -2,6 +2,12 @@
  * Exam Auto-Grading & Rubric Calculation Module
  */
 
+export function roundScore2(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Math.sign(n) * 1e-9) * 100) / 100;
+}
+
 export function gradeExamSubmission(examSet, answers = {}, rubricScores = {}) {
   let mcqScore = 0;
   let mcqMax = 0;
@@ -12,7 +18,7 @@ export function gradeExamSubmission(examSet, answers = {}, rubricScores = {}) {
   const itemBreakdown = [];
 
   (examSet.questions || []).forEach((q, idx) => {
-    const pts = Number(q.points || 0);
+    const pts = Math.max(0, roundScore2(q.points || 0));
     const ans = answers[idx] || {};
 
     if (q.type === 'mcq') {
@@ -42,7 +48,7 @@ export function gradeExamSubmission(examSet, answers = {}, rubricScores = {}) {
           graded: false
         });
       } else {
-        const clamped = Math.max(0, Math.min(pts, Number(rawScore)));
+        const clamped = roundScore2(Math.max(0, Math.min(pts, Number(rawScore))));
         constructedScore += clamped;
         itemBreakdown.push({
           index: idx,
@@ -56,8 +62,12 @@ export function gradeExamSubmission(examSet, answers = {}, rubricScores = {}) {
     }
   });
 
-  const totalScore = Math.round((mcqScore + constructedScore) * 100) / 100;
-  const totalMax = Math.round((mcqMax + constructedMax) * 100) / 100;
+  mcqScore = roundScore2(mcqScore);
+  mcqMax = roundScore2(mcqMax);
+  constructedScore = roundScore2(constructedScore);
+  constructedMax = roundScore2(constructedMax);
+  const totalScore = roundScore2(mcqScore + constructedScore);
+  const totalMax = roundScore2(mcqMax + constructedMax);
 
   return {
     mcqScore,
