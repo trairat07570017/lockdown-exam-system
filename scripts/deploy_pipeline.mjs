@@ -15,10 +15,12 @@ const ROOT_DIR = 'D:\\oat\\ข้อสอบ\\กลาง2_2569\\online_exam';
 async function deploySingleGasProject(browser, pages, target, codeGsContent, { runSetup = false } = {}) {
   const { alias, label, projectId } = target;
   console.log(`\n📦 [Stage 1:${alias}] Updating & Deploying ${label} (${projectId})...`);
-  let gasPage = pages.find(p => p.url().includes(projectId));
+  const editUrl = `https://script.google.com/home/projects/${projectId}/edit`;
+  let gasPage = pages.find(p => p.url().includes('script.google.com') && p.url().includes(projectId) && p.url().includes('/edit'));
   if (!gasPage) {
-    gasPage = await browser.newPage();
-    await gasPage.goto(`https://script.google.com/home/projects/${projectId}/edit`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const sameProjectTab = pages.find(p => p.url().includes('script.google.com') && p.url().includes(projectId));
+    gasPage = sameProjectTab || (await browser.newPage());
+    await gasPage.goto(editUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
   }
   await gasPage.bringToFront();
 
