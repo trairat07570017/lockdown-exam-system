@@ -73,6 +73,7 @@ export function createExamEngine({
       incidentLogs: [],
       lastViolationReason: null,
       lastViolationTime: null,
+      lastViolationQuestion: null,
       submissionReceipt: null,
       pendingRetry: false,
       lastSavedAt: null
@@ -183,6 +184,7 @@ export function createExamEngine({
     state.phase = 'LOCKED';
     state.lastViolationReason = reason;
     state.lastViolationTime = timeStr;
+    state.lastViolationQuestion = state.currentQIndex + 1;
     state.incidentLogs.push({
       time: timeStr,
       reason,

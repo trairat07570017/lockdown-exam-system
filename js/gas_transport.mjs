@@ -5,6 +5,11 @@
  */
 
 import { gradeExamSubmission } from './exam_scoring.mjs';
+import {
+  sanitizeAndShuffleExamForStudent,
+  normalizeSubmissionToCanonical,
+  formatIncidentQuestionLabel
+} from './exam_shuffle.mjs';
 
 const DEMO_SUBMISSIONS_KEY = 'lockdown_exam_demo_submissions_v1';
 const DEMO_TOKENS_KEY = 'lockdown_exam_demo_tokens_v1';
@@ -391,17 +396,7 @@ export function createGasTransport({
       saveDemoTokens(tokens);
 
       const examObj = examSets[examId] || Object.values(examSets)[0] || null;
-      const sanitizedExam = examObj ? {
-        id: examObj.id,
-        title: examObj.title,
-        subject: examObj.subject,
-        durationSeconds: examObj.durationSeconds || 3000,
-        totalPoints: examObj.totalPoints || 0,
-        questions: (examObj.questions || []).map((q) => {
-          const { correctChoice, ...rest } = q;
-          return rest;
-        })
-      } : null;
+      const sanitizedExam = examObj ? sanitizeAndShuffleExamForStudent(examObj, studentId) : null;
 
       return {
         ok: true,
@@ -427,6 +422,8 @@ export function createGasTransport({
         durationMinutes: Math.round((ex.durationSeconds || 3000) / 60),
         isOpen: ex.isOpen !== false,
         allowedRooms: parseAllowedRoomsList(ex.allowedRooms),
+        shuffleQuestions: Boolean(ex.shuffleQuestions),
+        shuffleChoices: Boolean(ex.shuffleChoices),
         examPin: teacherPin ? defaultExamPin : undefined,
         proctorPin: teacherPin ? '' : undefined,
         hasDriveFile: true
@@ -487,11 +484,6 @@ export function createGasTransport({
     },
 
     async submitExam(payload) {
-      const examSet = examSets[payload.examId];
-      const grading = examSet ? gradeExamSubmission(examSet, payload.answers, {}) : {
-        mcqScore: 0, mcqMax: 0, constructedScore: 0, constructedMax: 0, totalScore: 0, totalMax: 0, gradingStatus: 'PENDING_RUBRIC'
-      };
-
       if (gasUrl && fetcher) {
         // Server grades MCQ from Drive JSON; client does NOT send mcqScore and receives NO scores back
         return await postToGas({
@@ -499,6 +491,18 @@ export function createGasTransport({
           ...payload
         });
       }
+
+      const examSet = examSets[payload.examId];
+      const normalized = examSet
+        ? normalizeSubmissionToCanonical(examSet, payload.student && payload.student.id, payload)
+        : {
+            answers: payload.answers || {},
+            canvasImages: payload.canvasImages || {},
+            incidentLogs: payload.incidentLogs || []
+          };
+      const grading = examSet ? gradeExamSubmission(examSet, normalized.answers, {}) : {
+        mcqScore: 0, mcqMax: 0, constructedScore: 0, constructedMax: 0, totalScore: 0, totalMax: 0, gradingStatus: 'PENDING_RUBRIC'
+      };
 
       // Demo Mode Single Active Session enforcement
       const tokens = loadDemoTokens();
@@ -526,9 +530,9 @@ export function createGasTransport({
         submittedAt: new Date().toISOString(),
         examId: payload.examId,
         student: payload.student,
-        answers: payload.answers,
-        incidentLogs: payload.incidentLogs || [],
-        canvasImages: payload.canvasImages || {},
+        answers: normalized.answers,
+        incidentLogs: normalized.incidentLogs,
+        canvasImages: normalized.canvasImages,
         annotatedImages: {},
         redPenStrokes: {},
         rubricScores: {},
@@ -589,6 +593,7 @@ export function createGasTransport({
       incidentCount = 0,
       lastViolationReason = '',
       lastViolationTime = '',
+      lastViolationQuestion = null,
       clientSeq = 0,
       urgent = false
     }) {
@@ -605,6 +610,7 @@ export function createGasTransport({
           incidentCount,
           lastViolationReason,
           lastViolationTime,
+          lastViolationQuestion: lastViolationQuestion ? Number(lastViolationQuestion) : null,
           clientSeq: Number(clientSeq || 0)
         };
         if (urgent && typeof beaconSender === 'function') {
@@ -634,6 +640,13 @@ export function createGasTransport({
       let nextIncidents = Number(incidentCount || 0);
       let nextReason = String(lastViolationReason || '');
       let nextTime = String(lastViolationTime || '');
+      let nextQLabel = '';
+      if (nextReason && lastViolationQuestion) {
+        const targetExam = examSets[examId] || null;
+        nextQLabel = targetExam
+          ? formatIncidentQuestionLabel(targetExam, studentId, lastViolationQuestion)
+          : `ข้อ ${Number(lastViolationQuestion)}`;
+      }
       let nextSeq = Number(clientSeq || 0);
       if (unlocks[studentId] && (!unlocks[studentId].sessionToken || unlocks[studentId].sessionToken === sessionToken)) {
         delete unlocks[studentId];
@@ -657,9 +670,11 @@ export function createGasTransport({
         nextIncidents = Math.max(nextIncidents, prevInc);
         if (!nextReason && prevTel.lastViolationReason) nextReason = prevTel.lastViolationReason;
         if (!nextTime && prevTel.lastViolationTime) nextTime = prevTel.lastViolationTime;
+        if (!nextQLabel && prevTel.lastViolationQuestionLabel) nextQLabel = prevTel.lastViolationQuestionLabel;
         nextSeq = Math.max(nextSeq, prevSeq);
       } else if (prevTel && nextIncidents < prevInc) {
         nextIncidents = prevInc;
+        if (!nextQLabel && prevTel.lastViolationQuestionLabel) nextQLabel = prevTel.lastViolationQuestionLabel;
       }
       telemetryMap[studentId] = {
         sessionToken,
@@ -671,6 +686,7 @@ export function createGasTransport({
         incidentCount: nextIncidents,
         lastViolationReason: nextReason,
         lastViolationTime: nextTime,
+        lastViolationQuestionLabel: nextQLabel,
         clientSeq: nextSeq,
         updatedAt: Date.now()
       };
@@ -788,10 +804,13 @@ export function createGasTransport({
             const incCount = Array.isArray(sub.incidentLogs) ? sub.incidentLogs.length : 0;
             if (incCount > 0 && (!submittedIncident || incCount > submittedIncident.incidentCount)) {
               const lastLog = sub.incidentLogs[incCount - 1] || {};
+              const qPrefix = lastLog.questionLabel || (lastLog.question ? `ข้อ ${lastLog.question}` : '');
               submittedIncident = {
                 examId: sub.examId,
                 incidentCount: incCount,
-                incidentText: lastLog.reason ? `[${lastLog.time || '-'}] ${lastLog.reason}` : ''
+                incidentText: lastLog.reason
+                  ? `[${lastLog.time || '-'}] ${qPrefix ? `${qPrefix}: ` : ''}${lastLog.reason}`
+                  : ''
               };
             }
           });

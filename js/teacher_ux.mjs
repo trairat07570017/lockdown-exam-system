@@ -113,10 +113,16 @@ export function getRosterIncidentInfo(student) {
   if (!student) return { count: 0, reason: '', time: '', source: 'none' };
   if (student.isOnline && student.live) {
     const count = Number(student.live.incidentCount || 0);
+    const rawReason = String(student.live.lastViolationReason || '');
+    const qLabel = String(student.live.lastViolationQuestionLabel || '').trim();
+    const formattedReason = (rawReason && qLabel && !rawReason.startsWith(qLabel))
+      ? `${qLabel}: ${rawReason}`
+      : rawReason;
     return {
       count,
-      reason: String(student.live.lastViolationReason || ''),
+      reason: formattedReason,
       time: String(student.live.lastViolationTime || ''),
+      questionLabel: qLabel,
       source: count > 0 ? 'live' : 'none'
     };
   }

@@ -490,10 +490,10 @@
 
   <!-- APPLICATION SCRIPT -->
   <script type="module">
-    import { createExamEngine, getActiveStudentKeyPrefix, clearWorkspaceStorage, sha256Hex } from './js/exam_engine.mjs?v=20261208-1';
-    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref, saveGasUrl } from './js/gas_transport.mjs?v=20261208-1';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-1';
-    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261208-1';
+    import { createExamEngine, getActiveStudentKeyPrefix, clearWorkspaceStorage, sha256Hex } from './js/exam_engine.mjs?v=20261208-2';
+    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref, saveGasUrl } from './js/gas_transport.mjs?v=20261208-2';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-2';
+    import { detectIPadDevice, detectInAppBrowser, evaluateViewportIntegrity, getOrientationBucket, createFocusGuard, createViewportGuard } from './js/lockdown_guards.mjs?v=20261208-2';
     import {
       MIN_PAPER_SECTIONS,
       MAX_PAPER_SECTIONS,
@@ -502,7 +502,7 @@
       canShrinkPaperSection,
       shouldPreventTouchStartForCanvas,
       computeStrokeExportBounds
-    } from './js/work_sheet.mjs?v=20261208-1';
+    } from './js/work_sheet.mjs?v=20261208-2';
 
     const inAppInfo = detectInAppBrowser(navigator.userAgent);
     const urlParams = new URLSearchParams(window.location.search);
@@ -945,6 +945,7 @@
           incidentCount: Array.isArray(st.incidentLogs) ? st.incidentLogs.length : 0,
           lastViolationReason: st.lastViolationReason || '',
           lastViolationTime: st.lastViolationTime || '',
+          lastViolationQuestion: st.lastViolationQuestion || null,
           clientSeq: nextSessionSeq(),
           urgent
         });

@@ -423,6 +423,22 @@
             </div>
           </div>
 
+          <!-- MCQ Anti-Cheat Shuffling Settings -->
+          <div class="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+            <div class="font-bold text-slate-700">🔀 การสุ่มลำดับข้อสอบปรนัย (ป้องกันการลอก):</div>
+            <div class="flex flex-wrap gap-4">
+              <label class="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-semibold">
+                <input type="checkbox" id="em-shuffle-questions" class="rounded border-slate-300 text-indigo-600">
+                <span>สลับลำดับข้อปรนัย (คงตำแหน่งข้ออัตนัยไว้ตามเดิม)</span>
+              </label>
+              <label class="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-semibold">
+                <input type="checkbox" id="em-shuffle-choices" class="rounded border-slate-300 text-indigo-600">
+                <span>สลับลำดับตัวเลือก ก–ง (เรียงป้าย ก–ง ใหม่ตามหน้าจอ)</span>
+              </label>
+            </div>
+            <p class="text-[11px] text-slate-500">ลำดับสุ่มคงที่ตามรหัสนักเรียนและชุดข้อสอบ (รีเฟรชหรือสลับเครื่องลำดับไม่เปลี่ยน) และสามารถปักหมุดยกเว้นรายข้อได้ในตัวแก้ไขด้านล่าง</p>
+          </div>
+
           <!-- Question Editor Tabs -->
           <div class="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
             <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-2">
@@ -552,9 +568,10 @@
   </div>
 
   <script type="module">
-    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref } from './js/gas_transport.mjs?v=20261208-1';
-    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-1';
-    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261208-1';
+    import { createGasTransport, resolveTeacherWorkspace, buildWorkspaceHref } from './js/gas_transport.mjs?v=20261208-2';
+    import { EXAM_SETS } from './js/exam_sets.mjs?v=20261208-2';
+    import { gradeExamSubmission } from './js/exam_scoring.mjs?v=20261208-2';
+    import { buildStudentExamPlan } from './js/exam_shuffle.mjs?v=20261208-2';
     import {
       parseClassroomAndNumber,
       extractDistinctRooms,
@@ -562,7 +579,7 @@
       buildScoreCsvContent,
       buildExportFilename,
       buildTextScoreReport
-    } from './js/teacher_export.mjs?v=20261208-1';
+    } from './js/teacher_export.mjs?v=20261208-2';
     import {
       filterSubmissions,
       getSubmissionNavigation,
@@ -576,8 +593,8 @@
       renderRedPenItems,
       filterCatalogExamsForRoom,
       resolveExamSelectionForRoom
-    } from './js/teacher_ux.mjs?v=20261208-1';
-    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261208-1';
+    } from './js/teacher_ux.mjs?v=20261208-2';
+    import { computeAspectBoxHeight } from './js/work_sheet.mjs?v=20261208-2';
 
     const workspace = resolveTeacherWorkspace();
     const gasUrl = workspace.gasUrl;
@@ -960,6 +977,8 @@
           document.getElementById('em-rooms-extra').value = '';
         }
       };
+      document.getElementById('em-shuffle-questions').onchange = syncEditorSummaryAndRawJson;
+      document.getElementById('em-shuffle-choices').onchange = syncEditorSummaryAndRawJson;
       document.getElementById('em-form').onsubmit = handleSaveExamSetSubmit;
       resetExamManagerForm();
 
@@ -1181,9 +1200,19 @@
         const driveBadge = ex.hasDriveFile
           ? '<span class="text-emerald-700 font-semibold">✓ มีไฟล์ JSON</span>'
           : '<span class="text-rose-600 font-semibold">⚠ ยังไม่อัปไฟล์</span>';
+        const existingSet = liveExamSets[ex.id];
+        const isShuffleQ = Boolean(ex.shuffleQuestions || (existingSet && existingSet.shuffleQuestions));
+        const isShuffleC = Boolean(ex.shuffleChoices || (existingSet && existingSet.shuffleChoices));
+        const shuffleBadges = [
+          isShuffleQ ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">🔀 สลับข้อ</span>' : '',
+          isShuffleC ? '<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-semibold">🔀 สลับตัวเลือก</span>' : ''
+        ].filter(Boolean).join(' ');
         tr.innerHTML = `
           <td class="p-2.5 font-mono font-bold text-slate-800">${ex.id}</td>
-          <td class="p-2.5 text-slate-700">${ex.title || '-'}</td>
+          <td class="p-2.5 text-slate-700">
+            <div>${ex.title || '-'}</div>
+            ${shuffleBadges ? `<div class="flex flex-wrap gap-1 mt-1">${shuffleBadges}</div>` : ''}
+          </td>
           <td class="p-2.5">${roomBadge}</td>
           <td class="p-2.5 font-mono text-slate-600">Exam: ${ex.examPin || '-'} | Proctor: ${ex.proctorPin || '-'}</td>
           <td class="p-2.5">${statusBadge}</td>
@@ -1211,6 +1240,12 @@
           renderRoomCheckboxes(ex.allowedRooms || ['ALL']);
 
           const existingSet = liveExamSets[ex.id];
+          document.getElementById('em-shuffle-questions').checked = Boolean(
+            (existingSet && existingSet.shuffleQuestions) || ex.shuffleQuestions
+          );
+          document.getElementById('em-shuffle-choices').checked = Boolean(
+            (existingSet && existingSet.shuffleChoices) || ex.shuffleChoices
+          );
           editingQuestions = existingSet && Array.isArray(existingSet.questions)
             ? structuredClone(existingSet.questions)
             : [];
@@ -1226,6 +1261,8 @@
       const title = document.getElementById('em-title').value.trim() || id;
       const subject = document.getElementById('em-subject').value.trim() || '';
       const durationMin = Math.max(1, Number(document.getElementById('em-duration-min').value || 50));
+      const shuffleQuestions = Boolean(document.getElementById('em-shuffle-questions')?.checked);
+      const shuffleChoices = Boolean(document.getElementById('em-shuffle-choices')?.checked);
       const normalizedQs = editingQuestions.map((q, idx) => {
         const base = {
           id: idx + 1,
@@ -1236,6 +1273,8 @@
         };
         if (q.title) base.title = String(q.title);
         if (base.type === 'mcq') {
+          if (q.lockOrder) base.lockOrder = true;
+          if (q.lockChoices) base.lockChoices = true;
           base.choices = (q.choices && q.choices.length ? q.choices : [
             { id: 'ก', label: '' }, { id: 'ข', label: '' }, { id: 'ค', label: '' }, { id: 'ง', label: '' }
           ]).map((ch) => ({ id: String(ch.id || ''), label: String(ch.label || '') }));
@@ -1251,6 +1290,8 @@
         title,
         subject,
         durationSeconds: durationMin * 60,
+        shuffleQuestions,
+        shuffleChoices,
         totalPoints: normalizedQs.reduce((s, q) => s + Number(q.points || 0), 0),
         questions: normalizedQs
       };
@@ -1403,8 +1444,10 @@
           card.appendChild(choicesWrap);
 
           const keyRow = document.createElement('div');
-          keyRow.className = 'flex items-center gap-2 pt-1';
-          keyRow.innerHTML = '<span class="font-bold text-emerald-700 text-xs">✓ เฉลยที่ถูกต้อง:</span>';
+          keyRow.className = 'flex items-center justify-between flex-wrap gap-2 pt-1';
+          const keyLeft = document.createElement('div');
+          keyLeft.className = 'flex items-center gap-2';
+          keyLeft.innerHTML = '<span class="font-bold text-emerald-700 text-xs">✓ เฉลยที่ถูกต้อง:</span>';
           const keySel = document.createElement('select');
           keySel.className = 'px-2.5 py-1 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 font-bold text-xs';
           q.choices.forEach((ch) => {
@@ -1418,7 +1461,30 @@
             q.correctChoice = keySel.value;
             syncEditorSummaryAndRawJson();
           };
-          keyRow.appendChild(keySel);
+          keyLeft.appendChild(keySel);
+          keyRow.appendChild(keyLeft);
+
+          const pinWrap = document.createElement('div');
+          pinWrap.className = 'flex items-center flex-wrap gap-3 text-[11px] text-slate-600';
+          pinWrap.innerHTML = `
+            <label class="inline-flex items-center gap-1 cursor-pointer" title="ตรึงข้อนี้ให้อยู่ตำแหน่งเดิมแม้เปิดสลับข้อปรนัย">
+              <input type="checkbox" class="q-lock-order rounded border-slate-300 text-amber-600" ${q.lockOrder ? 'checked' : ''}>
+              <span class="font-semibold text-amber-800">📌 ล็อกตำแหน่งข้อนี้</span>
+            </label>
+            <label class="inline-flex items-center gap-1 cursor-pointer" title="คงลำดับตัวเลือก ก–ง ตามต้นฉบับ (เหมาะกับข้อที่มี ถูกทุกข้อ / ถูกทั้ง ก และ ข)">
+              <input type="checkbox" class="q-lock-choices rounded border-slate-300 text-sky-600" ${q.lockChoices ? 'checked' : ''}>
+              <span class="font-semibold text-sky-800">🔒 ล็อกตัวเลือก (ไม่สลับ ก–ง)</span>
+            </label>
+          `;
+          pinWrap.querySelector('.q-lock-order').onchange = (ev) => {
+            q.lockOrder = ev.target.checked;
+            syncEditorSummaryAndRawJson();
+          };
+          pinWrap.querySelector('.q-lock-choices').onchange = (ev) => {
+            q.lockChoices = ev.target.checked;
+            syncEditorSummaryAndRawJson();
+          };
+          keyRow.appendChild(pinWrap);
           card.appendChild(keyRow);
         } else {
           const hintInp = document.createElement('input');
@@ -1496,6 +1562,8 @@
       document.getElementById('em-form').reset();
       document.getElementById('em-duration-min').value = 50;
       document.getElementById('em-is-open').value = 'TRUE';
+      document.getElementById('em-shuffle-questions').checked = false;
+      document.getElementById('em-shuffle-choices').checked = false;
       editingQuestions = [];
       renderRoomCheckboxes(['ALL']);
       renderVisualQuestionsEditor();
@@ -1530,6 +1598,8 @@
       if (parsed.durationSeconds) {
         document.getElementById('em-duration-min').value = Math.max(1, Math.round(Number(parsed.durationSeconds) / 60));
       }
+      document.getElementById('em-shuffle-questions').checked = Boolean(parsed.shuffleQuestions);
+      document.getElementById('em-shuffle-choices').checked = Boolean(parsed.shuffleChoices);
       editingQuestions = structuredClone(parsed.questions);
       renderVisualQuestionsEditor();
       document.getElementById('em-raw-json').value = JSON.stringify(buildExamJsonFromEditor(), null, 2);
@@ -1552,6 +1622,8 @@
         title: 'แบบทดสอบย่อย (ตัวอย่างโครงสร้าง JSON)',
         subject: 'คณิตศาสตร์เพิ่มเติม',
         durationSeconds: 3000,
+        shuffleQuestions: true,
+        shuffleChoices: true,
         questions: [
           {
             id: 1,
@@ -2461,6 +2533,9 @@
     function renderGradingQuestions(examSet, sub, pendingImageSet = new Set()) {
       const container = document.getElementById('grading-questions-container');
       container.innerHTML = '';
+      const studentShufflePlan = (examSet && (examSet.shuffleQuestions || examSet.shuffleChoices) && sub?.student?.id)
+        ? buildStudentExamPlan(examSet, sub.student.id)
+        : null;
 
       examSet.questions.forEach((q, idx) => {
         const ans = (sub.answers || {})[idx] || {};
@@ -2471,6 +2546,15 @@
           const hasScratchFile = Boolean(sub.imageFileIds && sub.imageFileIds[idx]);
           const hasCachedScratch = Boolean(sub.canvasImages && sub.canvasImages[idx]);
           const hasScratch = hasScratchFile || hasCachedScratch;
+          const cPlan = studentShufflePlan ? studentShufflePlan.choicePlansByCanonical[idx] : null;
+          const dispQNum = ans.displayQuestionNumber || (studentShufflePlan ? studentShufflePlan.canonicalToDisplay[idx] + 1 : null);
+          const dispChoiceId = ans.displayChoiceId || (cPlan && ans.choiceId ? cPlan.canonicalToDisplayChoice[ans.choiceId] : null);
+          const showStudentMapping = Boolean(
+            studentShufflePlan || ans.displayQuestionNumber || ans.displayChoiceId
+          );
+          const mappingBadge = showStudentMapping
+            ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[11px]">🔀 นร.เห็น ข้อ ${dispQNum || (idx + 1)}${dispChoiceId ? ` • เลือก ${dispChoiceId}` : ''}</span>`
+            : '';
 
           const card = document.createElement('div');
           card.className = 'bg-white rounded-xl border border-slate-200 overflow-hidden text-xs';
@@ -2482,6 +2566,7 @@
             <div class="flex-1 min-w-0 pr-2 flex flex-wrap items-center gap-2">
               <span class="font-bold text-slate-700">ข้อ ${idx + 1} (ปรนัย):</span>
               <span class="text-slate-600">ตอบ: <b>${ans.choiceId || '-'}</b> | เฉลย: <b>${q.correctChoice}</b></span>
+              ${mappingBadge}
               ${hasScratch
                 ? `<span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[11px]">🧮 ดูกระดาษทด</span>`
                 : `<span class="text-[11px] text-slate-400">(ไม่มีกระดาษทด)</span>`
@@ -2501,10 +2586,16 @@
           const choicesHtml = (q.choices || []).map((c) => {
             const isPicked = ans.choiceId === c.id;
             const isKey = q.correctChoice === c.id;
+            const stuLetter = cPlan && studentShufflePlan.shuffleChoices && !q.lockChoices
+              ? cPlan.canonicalToDisplayChoice[c.id]
+              : null;
+            const stuLetterTag = stuLetter
+              ? `<span class="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">จอนร. ${stuLetter}</span>`
+              : '';
             return `<div class="px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-2 ${
               isKey ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
                 : isPicked ? 'bg-rose-50 border-rose-300 text-rose-800 font-semibold' : 'bg-white border-slate-200 text-slate-600'
-            }"><span class="font-bold">${c.id}.</span><span>${c.label}</span>${isPicked ? '<span class="ml-auto text-[10px]">(นร.เลือก)</span>' : ''}${isKey ? '<span class="ml-1 text-[10px] text-emerald-700">✓ เฉลย</span>' : ''}</div>`;
+            }"><span class="font-bold">${c.id}.</span><span>${c.label}</span>${stuLetterTag}${isPicked ? '<span class="ml-auto text-[10px]">(นร.เลือก)</span>' : ''}${isKey ? '<span class="ml-1 text-[10px] text-emerald-700">✓ เฉลย</span>' : ''}</div>`;
           }).join('');
 
           drawer.innerHTML = `

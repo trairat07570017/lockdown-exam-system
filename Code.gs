@@ -425,8 +425,24 @@ function handleCheckSession(data) {
       let incidentCount = Number(data.incidentCount || 0);
       let lastViolationReason = String(data.lastViolationReason || "");
       let lastViolationTime = String(data.lastViolationTime || "");
+      let lastViolationQuestion = Number(data.lastViolationQuestion || 0);
+      let lastViolationQuestionLabel = "";
       let incomingSeq = Number(data.clientSeq || 0);
       let prevTel = null;
+
+      if (lastViolationReason && lastViolationQuestion > 0 && examId) {
+        try {
+          const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+          const loadedTelExam = cfgSheet ? loadExamObject(cfgSheet, examId) : null;
+          if (loadedTelExam && loadedTelExam.examObj) {
+            lastViolationQuestionLabel = formatIncidentQuestionLabel(loadedTelExam.examObj, studentId, lastViolationQuestion);
+          } else {
+            lastViolationQuestionLabel = "ข้อ " + lastViolationQuestion;
+          }
+        } catch (qErr) {
+          lastViolationQuestionLabel = "ข้อ " + lastViolationQuestion;
+        }
+      }
 
       try {
         const cache = CacheService.getScriptCache();
@@ -472,9 +488,15 @@ function handleCheckSession(data) {
           if (!lastViolationTime && prevTel.lastViolationTime) {
             lastViolationTime = prevTel.lastViolationTime;
           }
+          if (!lastViolationQuestionLabel && prevTel.lastViolationQuestionLabel) {
+            lastViolationQuestionLabel = prevTel.lastViolationQuestionLabel;
+          }
           incomingSeq = Math.max(incomingSeq, prevSeq);
         } else if (prevTel && incidentCount < prevInc) {
           incidentCount = prevInc;
+          if (!lastViolationQuestionLabel && prevTel.lastViolationQuestionLabel) {
+            lastViolationQuestionLabel = prevTel.lastViolationQuestionLabel;
+          }
         }
 
         const telemetryPayload = {
@@ -487,6 +509,7 @@ function handleCheckSession(data) {
           incidentCount: incidentCount,
           lastViolationReason: lastViolationReason,
           lastViolationTime: lastViolationTime,
+          lastViolationQuestionLabel: lastViolationQuestionLabel,
           clientSeq: incomingSeq,
           unlockPending: false,
           updatedAt: Date.now()
@@ -777,6 +800,7 @@ function handleGetRosterStatus(data) {
       incidentCount: Number(rawLive.incidentCount || 0),
       lastViolationReason: String(rawLive.lastViolationReason || ""),
       lastViolationTime: String(rawLive.lastViolationTime || ""),
+      lastViolationQuestionLabel: String(rawLive.lastViolationQuestionLabel || ""),
       updatedAt: Number(rawLive.updatedAt || 0),
       unlockPending: Boolean(rawLive.unlockPending),
       stale: !isFresh
@@ -991,10 +1015,221 @@ function loadExamObject(cfgSheet, examId, rowIndexOpt, fileIdOpt) {
   }
 }
 
-function sanitizeExamForStudent(examObj) {
-  const questions = (examObj.questions || []).map((q, idx) => {
+function hashSeed32_(str) {
+  let h = 2166136261;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createMulberry32_(seed) {
+  let a = seed >>> 0;
+  return function nextRand() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function deterministicShuffle_(items, seedStr) {
+  const arr = Array.isArray(items) ? items.slice() : [];
+  if (arr.length <= 1) return arr;
+  const rand = createMulberry32_(hashSeed32_(seedStr));
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function buildStudentExamPlan(examObj, studentId) {
+  const questions = Array.isArray(examObj && examObj.questions) ? examObj.questions : [];
+  const cleanExamId = String((examObj && examObj.id) || "").trim();
+  const cleanStudentId = String(studentId || "").trim();
+  const shuffleQuestions = Boolean(examObj && examObj.shuffleQuestions);
+  const shuffleChoices = Boolean(examObj && examObj.shuffleChoices);
+
+  const displayToCanonical = questions.map((_, idx) => idx);
+
+  if (shuffleQuestions && cleanStudentId) {
+    const eligibleSlots = [];
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      if (q && q.type === "mcq" && !q.lockOrder) {
+        eligibleSlots.push(i);
+      }
+    }
+    if (eligibleSlots.length > 1) {
+      const shuffledCanon = deterministicShuffle_(
+        eligibleSlots,
+        cleanExamId + "::" + cleanStudentId + "::questions"
+      );
+      for (let k = 0; k < eligibleSlots.length; k++) {
+        displayToCanonical[eligibleSlots[k]] = shuffledCanon[k];
+      }
+    }
+  }
+
+  const canonicalToDisplay = new Array(questions.length);
+  for (let dIdx = 0; dIdx < displayToCanonical.length; dIdx++) {
+    canonicalToDisplay[displayToCanonical[dIdx]] = dIdx;
+  }
+
+  const choicePlansByCanonical = {};
+  for (let canonIdx = 0; canonIdx < questions.length; canonIdx++) {
+    const q = questions[canonIdx];
+    if (!q || q.type !== "mcq") continue;
+    const origChoices = Array.isArray(q.choices) ? q.choices : [];
+    const slotLabels = origChoices.map(ch => String((ch && ch.id) || ""));
+    let choiceOrder = origChoices.map((_, i) => i);
+
+    if (shuffleChoices && !q.lockChoices && cleanStudentId && origChoices.length > 1) {
+      choiceOrder = deterministicShuffle_(
+        choiceOrder,
+        cleanExamId + "::" + cleanStudentId + "::q::" + canonIdx
+      );
+    }
+
+    const displayToCanonicalChoice = {};
+    const canonicalToDisplayChoice = {};
+    const studentChoices = [];
+
+    for (let pos = 0; pos < origChoices.length; pos++) {
+      const origCh = origChoices[choiceOrder[pos]] || {};
+      const displayId = slotLabels[pos];
+      const canonicalId = String(origCh.id || "");
+      displayToCanonicalChoice[displayId] = canonicalId;
+      canonicalToDisplayChoice[canonicalId] = displayId;
+      studentChoices.push({
+        id: displayId,
+        label: String(origCh.label || "")
+      });
+    }
+
+    choicePlansByCanonical[canonIdx] = {
+      studentChoices: studentChoices,
+      displayToCanonicalChoice: displayToCanonicalChoice,
+      canonicalToDisplayChoice: canonicalToDisplayChoice
+    };
+  }
+
+  return {
+    examId: cleanExamId,
+    studentId: cleanStudentId,
+    shuffleQuestions: shuffleQuestions,
+    shuffleChoices: shuffleChoices,
+    displayToCanonical: displayToCanonical,
+    canonicalToDisplay: canonicalToDisplay,
+    choicePlansByCanonical: choicePlansByCanonical
+  };
+}
+
+function formatIncidentQuestionLabel(examObj, studentId, displayQuestionNumber) {
+  const dispQ = Number(displayQuestionNumber || 0);
+  if (!dispQ || dispQ < 1) return "";
+  const plan = buildStudentExamPlan(examObj, studentId);
+  const displayIdx = dispQ - 1;
+  const canonIdx = (displayIdx >= 0 && displayIdx < plan.displayToCanonical.length)
+    ? plan.displayToCanonical[displayIdx]
+    : displayIdx;
+  const canonQ = canonIdx + 1;
+  if (plan.shuffleQuestions && canonQ !== dispQ) {
+    return "ข้อ " + canonQ + " (จอนร. ข้อ " + dispQ + ")";
+  }
+  return "ข้อ " + canonQ;
+}
+
+function normalizeSubmissionToCanonical(examObj, studentId, payload) {
+  const questions = Array.isArray(examObj && examObj.questions) ? examObj.questions : [];
+  const plan = buildStudentExamPlan(examObj, studentId);
+  const hasAnyShuffle = plan.shuffleQuestions || plan.shuffleChoices;
+
+  const rawAnswers = (payload && payload.answers) || {};
+  const canonicalAnswers = {};
+  const ansKeys = Object.keys(rawAnswers);
+  for (let k = 0; k < ansKeys.length; k++) {
+    const key = ansKeys[k];
+    const displayIdx = parseInt(key, 10);
+    if (isNaN(displayIdx) || displayIdx < 0 || displayIdx >= questions.length) {
+      canonicalAnswers[key] = rawAnswers[key];
+      continue;
+    }
+    const canonIdx = plan.displayToCanonical[displayIdx];
+    const q = questions[canonIdx];
+    const rawAns = rawAnswers[key] || {};
+
+    if (q && q.type === "mcq") {
+      const cPlan = plan.choicePlansByCanonical[canonIdx];
+      const displayChoiceId = String(rawAns.choiceId || "").trim();
+      const canonicalChoiceId = (displayChoiceId && cPlan && cPlan.displayToCanonicalChoice[displayChoiceId])
+        ? cPlan.displayToCanonicalChoice[displayChoiceId]
+        : displayChoiceId;
+
+      const normalizedAns = Object.assign({}, rawAns, { choiceId: canonicalChoiceId });
+      if (hasAnyShuffle) {
+        normalizedAns.displayQuestionNumber = displayIdx + 1;
+        if (displayChoiceId) {
+          normalizedAns.displayChoiceId = displayChoiceId;
+        }
+      }
+      canonicalAnswers[canonIdx] = normalizedAns;
+    } else {
+      canonicalAnswers[canonIdx] = Object.assign({}, rawAns);
+    }
+  }
+
+  const rawCanvas = (payload && payload.canvasImages) || {};
+  const canonicalCanvasImages = {};
+  const canvasKeys = Object.keys(rawCanvas);
+  for (let k = 0; k < canvasKeys.length; k++) {
+    const key = canvasKeys[k];
+    const displayIdx = parseInt(key, 10);
+    if (isNaN(displayIdx) || displayIdx < 0 || displayIdx >= questions.length) {
+      canonicalCanvasImages[key] = rawCanvas[key];
+      continue;
+    }
+    const canonIdx = plan.displayToCanonical[displayIdx];
+    canonicalCanvasImages[canonIdx] = rawCanvas[key];
+  }
+
+  const rawIncidents = Array.isArray(payload && payload.incidentLogs) ? payload.incidentLogs : [];
+  const canonicalIncidentLogs = rawIncidents.map(inc => {
+    const dispQ = Number((inc && inc.question) || 0);
+    const displayIdx = dispQ - 1;
+    const canonIdx = (displayIdx >= 0 && displayIdx < plan.displayToCanonical.length)
+      ? plan.displayToCanonical[displayIdx]
+      : displayIdx;
+    const canonQ = dispQ > 0 ? canonIdx + 1 : dispQ;
+    const questionLabel = dispQ > 0 ? formatIncidentQuestionLabel(examObj, studentId, dispQ) : "";
+    const out = Object.assign({}, inc, { question: canonQ });
+    if (questionLabel) out.questionLabel = questionLabel;
+    if (plan.shuffleQuestions && dispQ > 0 && canonQ !== dispQ) {
+      out.displayQuestion = dispQ;
+    }
+    return out;
+  });
+
+  return {
+    plan: plan,
+    answers: canonicalAnswers,
+    canvasImages: canonicalCanvasImages,
+    incidentLogs: canonicalIncidentLogs
+  };
+}
+
+function sanitizeExamForStudent(examObj, studentId) {
+  const rawQuestions = examObj.questions || [];
+  const plan = buildStudentExamPlan(examObj, studentId || "");
+  const questions = plan.displayToCanonical.map((canonIdx, displayIdx) => {
+    const q = rawQuestions[canonIdx] || {};
     const cleanQ = {
-      id: q.id !== undefined ? q.id : idx + 1,
+      id: displayIdx + 1,
       type: q.type === "mcq" ? "mcq" : "constructed",
       points: Number(q.points || 0),
       isPisa: Boolean(q.isPisa),
@@ -1002,10 +1237,10 @@ function sanitizeExamForStudent(examObj) {
     };
     if (q.title) cleanQ.title = String(q.title);
     if (cleanQ.type === "mcq") {
-      cleanQ.choices = (q.choices || []).map(ch => ({
-        id: String(ch.id || ""),
-        label: String(ch.label || "")
-      }));
+      const cPlan = plan.choicePlansByCanonical[canonIdx];
+      cleanQ.choices = cPlan
+        ? cPlan.studentChoices.map(ch => ({ id: ch.id, label: ch.label }))
+        : (q.choices || []).map(ch => ({ id: String(ch.id || ""), label: String(ch.label || "") }));
     } else {
       if (q.answerHint) cleanQ.answerHint = String(q.answerHint);
       cleanQ.requiresCanvas = q.requiresCanvas !== false;
@@ -1018,6 +1253,8 @@ function sanitizeExamForStudent(examObj) {
     subject: String(examObj.subject || ""),
     durationSeconds: Number(examObj.durationSeconds || 3000),
     totalPoints: Number(examObj.totalPoints || questions.reduce((s, q) => s + Number(q.points || 0), 0)),
+    shuffleQuestions: plan.shuffleQuestions,
+    shuffleChoices: plan.shuffleChoices,
     questions: questions
   };
 }
@@ -1190,6 +1427,8 @@ function handleGetExamCatalog(data) {
       item.proctorPin = String(r[3] || "").trim();
       item.driveFileId = (loaded && loaded.file ? loaded.file.getId() : fileId) || "";
       item.hasDriveFile = Boolean(item.driveFileId);
+      item.shuffleQuestions = Boolean(loaded && loaded.examObj && loaded.examObj.shuffleQuestions);
+      item.shuffleChoices = Boolean(loaded && loaded.examObj && loaded.examObj.shuffleChoices);
     }
 
     exams.push(item);
@@ -1277,6 +1516,8 @@ function handleSaveExamSet(data) {
       parsed.durationSeconds = 3000;
     }
 
+    parsed.shuffleQuestions = Boolean(parsed.shuffleQuestions);
+    parsed.shuffleChoices = Boolean(parsed.shuffleChoices);
     parsed.totalPoints = parsed.questions.reduce((s, q) => s + Number(q.points || 0), 0);
     const jsonContent = JSON.stringify(parsed, null, 2);
 
@@ -1520,7 +1761,7 @@ function handleLogin(data) {
     sessionToken: newToken,
     student: studentInfo,
     masterPinHash: masterPinHash,
-    examSet: sanitizeExamForStudent(loadedExam.examObj)
+    examSet: sanitizeExamForStudent(loadedExam.examObj, studentId)
   });
 }
 
@@ -1577,28 +1818,7 @@ function handleSubmitExam(data) {
     preLock.releaseLock();
   }
 
-  // จัดการโฟลเดอร์ Google Drive และตรวจปรนัยแบบขนาน (ไม่ถือ Lock เพื่อไม่ให้ค้างเมื่อส่งพร้อมกันทั้งห้อง)
-  const mainFolder = getOrCreateMainResultFolder();
-  const studentFolderName = `${submitExamId}_${studentId}_${student.name}_${new Date().getTime()}`;
-  const studentFolder = mainFolder.createFolder(studentFolderName);
-
-  const canvasImages = data.canvasImages || {};
-  const imageFileIds = {};
-  for (let qIdx in canvasImages) {
-    const dataUrl = canvasImages[qIdx];
-    if (dataUrl && dataUrl.indexOf("data:image/png;base64,") === 0) {
-      const base64Data = dataUrl.split(",")[1];
-      const decoded = Utilities.base64Decode(base64Data);
-      const blob = Utilities.newBlob(decoded, "image/png", `ข้อ_${parseInt(qIdx, 10) + 1}.png`);
-      const file = studentFolder.createFile(blob);
-      imageFileIds[qIdx] = file.getId();
-    }
-  }
-
-  const submissionId = "sub_" + new Date().getTime() + "_" + studentId;
-  const incidents = data.incidentLogs || [];
-  const incidentStr = incidents.map(inc => `[${inc.time}] ข้อ ${inc.question}: ${inc.reason}`).join("\n");
-
+  // โหลดชุดข้อสอบต้นฉบับเพื่อแปลงคำตอบ กระดาษทด และประวัติหลุดจอกลับเป็นลำดับต้นฉบับ (Canonical) ก่อนอัปโหลด Drive และตรวจคะแนน
   let submitFileId = "";
   let submitRowIdx = -1;
   if (cfgSheet && submitExamId) {
@@ -1612,7 +1832,41 @@ function handleSubmitExam(data) {
     }
   }
   const loadedForGrading = submitExamId ? loadExamObject(cfgSheet, submitExamId, submitRowIdx, submitFileId) : null;
-  const mcqScore = loadedForGrading ? gradeMcqOnServer(loadedForGrading.examObj, data.answers) : 0;
+  const normalizedSub = loadedForGrading
+    ? normalizeSubmissionToCanonical(loadedForGrading.examObj, studentId, {
+        answers: data.answers || {},
+        canvasImages: data.canvasImages || {},
+        incidentLogs: data.incidentLogs || []
+      })
+    : {
+        answers: data.answers || {},
+        canvasImages: data.canvasImages || {},
+        incidentLogs: data.incidentLogs || []
+      };
+
+  // จัดการโฟลเดอร์ Google Drive และตรวจปรนัยแบบขนาน (ไม่ถือ Lock เพื่อไม่ให้ค้างเมื่อส่งพร้อมกันทั้งห้อง)
+  const mainFolder = getOrCreateMainResultFolder();
+  const studentFolderName = `${submitExamId}_${studentId}_${student.name}_${new Date().getTime()}`;
+  const studentFolder = mainFolder.createFolder(studentFolderName);
+
+  const canvasImages = normalizedSub.canvasImages || {};
+  const imageFileIds = {};
+  for (let qIdx in canvasImages) {
+    const dataUrl = canvasImages[qIdx];
+    if (dataUrl && dataUrl.indexOf("data:image/png;base64,") === 0) {
+      const base64Data = dataUrl.split(",")[1];
+      const decoded = Utilities.base64Decode(base64Data);
+      const blob = Utilities.newBlob(decoded, "image/png", `ข้อ_${parseInt(qIdx, 10) + 1}.png`);
+      const file = studentFolder.createFile(blob);
+      imageFileIds[qIdx] = file.getId();
+    }
+  }
+
+  const submissionId = "sub_" + new Date().getTime() + "_" + studentId;
+  const incidents = normalizedSub.incidentLogs || [];
+  const incidentStr = incidents.map(inc => `[${inc.time}] ${inc.questionLabel || ("ข้อ " + inc.question)}: ${inc.reason}`).join("\n");
+
+  const mcqScore = loadedForGrading ? gradeMcqOnServer(loadedForGrading.examObj, normalizedSub.answers) : 0;
 
   // เฟส 2 (Short Lock): ยืนยันไม่มีการส่งซ้ำระหว่างอัปโหลด Drive แล้วค่อยเขียนลงชีตพร้อมกัน
   const commitLock = LockService.getScriptLock();
@@ -1658,7 +1912,7 @@ function handleSubmitExam(data) {
       incidents.length,
       incidentStr || "ปกติ",
       studentFolder.getUrl(),
-      JSON.stringify(data.answers || {}),
+      JSON.stringify(normalizedSub.answers || {}),
       JSON.stringify(imageFileIds),
       "{}",
       "",
